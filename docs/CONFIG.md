@@ -37,6 +37,7 @@ enabled = false
 directory = "staging"   # or "production" | "pebble" | URL
 email = "admin@example.com"
 domains = ["example.com"]
+# Apex + Wildcard: ["example.com", "*.example.com"] — see docs/ACME_DNS01.md
 dns_provider = "file"   # file | cloudflare | webhook
 dns_file = "./state/acme-dns-challenge.txt"
 # cloudflare_api_token = ""          # or SEDAT_CLOUDFLARE_API_TOKEN

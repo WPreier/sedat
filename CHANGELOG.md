@@ -5,6 +5,18 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.44] – 2026-12-05
+
+### Added
+
+- **PQC readiness:** [docs/PQC.md](docs/PQC.md) — LE/industry hybrid KEX
+  (`X25519MLKEM768`) now vs. PQ certificates later; SeDat `ring` → `aws-lc-rs`
+  migration checklist.
+- **ACME DNS-01 guide:** [docs/ACME_DNS01.md](docs/ACME_DNS01.md) — single site
+  and apex+wildcard (Cloudflare / file / webhook), staging→production.
+  Cross-links in README, SECURITY, INSTALL, CONFIG, OPERATIONS, IDEAS,
+  `full.example.toml`.
+
 ## [0.1.43] – 2026-11-22
 
 ### Added

@@ -130,6 +130,7 @@ docker compose -f docker-compose.dev.yml --profile acme run --rm pebble-issue
 # scripts/ci_pebble_issue.sh
 ```
 
+Prod DNS-01 (Site & Wildcard): [ACME_DNS01.md](ACME_DNS01.md).  
 See `examples/acme_staging/README.md` and [ROADMAP_P09.md](ROADMAP_P09.md).
 
 ## ACME ARI (renewal scheduling)

@@ -36,7 +36,8 @@ Automated negative tests: `tests/attack_hygiene.rs`, `tests/h2_attack_corpus.rs`
 
 - Protocols: **TLS 1.2 and 1.3 only** (1.3 preferred).
 - No TLS 1.0/1.1, SSLv2/3.
-- Certificates: ACME **DNS-01** (staging default in dev; production explicit). Local CA: **Pebble** via Compose profile `acme` (CI job issues without LE network).
+- Certificates: ACME **DNS-01** (staging default in dev; production explicit). Local CA: **Pebble** via Compose profile `acme` (CI job issues without LE network). Guide: **[ACME_DNS01.md](ACME_DNS01.md)** (single host + apex/wildcard).
+- **Post-quantum:** Recommended industry path is hybrid KEX **`X25519MLKEM768`** (TLS 1.3) with classical leaf certs; LE PQ *certificates* are later (MTCs ~2027). SeDat currently builds rustls with **`ring`** (no ML-KEM yet) — migration plan: **[PQC.md](PQC.md)**.
 - OCSP stapling: **not** a hard operational dependency (LE OCSP sunset).
 - Port 80: HTTPS redirect only (DNS-01 does not need HTTP-01).
 

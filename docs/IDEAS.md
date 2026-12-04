@@ -22,6 +22,13 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | **E8 HTTP/3 attack corpus** | **done P13.1** | Programmatic QUIC corpus (`tests/h3_attack_corpus.rs`); not a GB archive |
 | **E9 Config signing (ed25519)** | **rejected** | Explicitly declined for P10; keep as “no” unless product revisits |
 
+### Crypto / ACME follow-ups
+
+| Item | Notes | Suggested |
+|------|-------|-----------|
+| **PQC hybrid KEX** (`X25519MLKEM768`) | rustls noch `ring`; Plan: `aws-lc-rs`, LE PQ-Zerts später | Docs **done** [PQC.md](PQC.md); Code offen |
+| **DNS-01 Site & Wildcard guides** | Staging→Prod, Cloudflare/file/webhook | **done** [ACME_DNS01.md](ACME_DNS01.md) |
+
 ### Ops / limits / bans
 
 | Item | Notes | Suggested |

@@ -46,6 +46,8 @@ enabled = false
 directory = "staging"   # staging | production | pebble | URL
 email = "admin@example.com"
 domains = ["example.com", "www.example.com"]
+# Apex + alle direkten Subdomains: ["example.com", "*.example.com"]
+# (Wildcard nur DNS-01; Apex zusätzlich — siehe docs/ACME_DNS01.md)
 # Provider: file | cloudflare | webhook
 dns_provider = "file"
 dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
