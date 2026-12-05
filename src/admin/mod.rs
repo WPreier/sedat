@@ -3,13 +3,13 @@
 mod auth;
 mod selftest;
 
+pub use crate::config::RestartOnlySnapshot;
 pub use auth::{
     metrics_token_authorized, parse_auth_line, parse_bearer_authorization, resolve_admin_token,
     token_matches, LiveAdminTokens, TokenReloadOutcome, TokenReloadWouldDisable, ADMIN_TOKEN_ENV,
     DEFAULT_TOKEN_OVERLAP_SECS,
 };
 pub use selftest::{now_start, run_selftest, SelftestCheck, SelftestReport};
-pub use crate::config::RestartOnlySnapshot;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -649,7 +649,9 @@ pub fn prometheus_text(state: &AdminState) -> String {
          # TYPE sedat_proxy_deny_total counter\n",
     );
     for (reason, v) in state.audit.proxy_deny_gauges() {
-        out.push_str(&format!("sedat_proxy_deny_total{{reason=\"{reason}\"}} {v}\n"));
+        out.push_str(&format!(
+            "sedat_proxy_deny_total{{reason=\"{reason}\"}} {v}\n"
+        ));
     }
     // P17.3: fixed-cardinality pre-HTTP inbound PROXY rejects.
     out.push_str(
@@ -766,22 +768,12 @@ mod tests {
             None,
             Some("/"),
         );
-        state.audit.emit_proxy_deny(
-            "rate_limit",
-            429,
-            "127.0.0.1:9",
-            None,
-            None,
-            None,
-        );
-        state.audit.emit_proxy_deny(
-            "rate_limit",
-            429,
-            "127.0.0.1:10",
-            None,
-            None,
-            None,
-        );
+        state
+            .audit
+            .emit_proxy_deny("rate_limit", 429, "127.0.0.1:9", None, None, None);
+        state
+            .audit
+            .emit_proxy_deny("rate_limit", 429, "127.0.0.1:10", None, None, None);
 
         let after = prometheus_text(&state);
         assert!(
@@ -841,31 +833,23 @@ mod tests {
         let state = sample_state();
         let before = prometheus_text(&state);
         assert!(
-            before.contains(
-                "sedat_proxy_reject_total{reason=\"malformed\",stage=\"after_tls\"} 0"
-            ),
+            before.contains("sedat_proxy_reject_total{reason=\"malformed\",stage=\"after_tls\"} 0"),
             "{before}"
         );
 
         state
             .audit
             .emit_proxy_reject("127.0.0.1:1", "malformed", "after_tls");
-        state.audit.emit_proxy_reject(
-            "127.0.0.1:2",
-            "untrusted_or_disabled",
-            "plaintext",
-        );
-        state.audit.emit_proxy_reject(
-            "127.0.0.1:3",
-            "untrusted_or_disabled",
-            "plaintext",
-        );
+        state
+            .audit
+            .emit_proxy_reject("127.0.0.1:2", "untrusted_or_disabled", "plaintext");
+        state
+            .audit
+            .emit_proxy_reject("127.0.0.1:3", "untrusted_or_disabled", "plaintext");
 
         let after = prometheus_text(&state);
         assert!(
-            after.contains(
-                "sedat_proxy_reject_total{reason=\"malformed\",stage=\"after_tls\"} 1"
-            ),
+            after.contains("sedat_proxy_reject_total{reason=\"malformed\",stage=\"after_tls\"} 1"),
             "{after}"
         );
         assert!(

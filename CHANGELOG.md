@@ -5,7 +5,17 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.47] – 2026-12-05
+## [0.2.0] – 2026-12-05
+
+### Fixed
+
+- **Proxy HTTP/2:** resolve hostname from `:authority` when `Host` is absent
+  (Chrome no longer gets `400 Missing Host`).
+- **ACME bootstrap:** keep existing leaf across restarts; detect LE staging
+  via X.509 issuer (not PEM ASCII); self-signed boot no longer blocks the
+  first Let’s Encrypt order.
+- **Lab / Docker:** host ports 8080/8443; build on `rust:bookworm` for glibc;
+  Seda listen on lab network IP `172.28.0.10`.
 
 ### Added
 
@@ -17,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs / lab:** manual DNS (`file`) first; Cloudflare optional. Lab
   [examples/lab_ppc_at/](examples/lab_ppc_at/) uses file + 180s wait; guide
   covers no-public-IP testing via hosts file.
+- **SemVer:** minor bump for the ppc.at lab, PQC aws-lc-rs path, and ACME
+  DNS-01 operator guides shipped since 0.1.x.
 
 ## [0.1.46] – 2026-12-05
 

@@ -528,10 +528,7 @@ mod tests {
         b.server.listen = "127.0.0.1:18080".into();
         let gauges = restart_required_gauges(&boot, &b);
         assert_eq!(gauges.len(), RESTART_ONLY_KEYS.len());
-        let listen = gauges
-            .iter()
-            .find(|(k, _)| *k == "server.listen")
-            .unwrap();
+        let listen = gauges.iter().find(|(k, _)| *k == "server.listen").unwrap();
         assert_eq!(listen.1, 1);
         assert!(gauges
             .iter()

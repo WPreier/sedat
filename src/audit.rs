@@ -155,12 +155,7 @@ impl AuditSink {
         PROXY_DENY_REASONS
             .iter()
             .enumerate()
-            .map(|(i, &reason)| {
-                (
-                    reason,
-                    self.inner.proxy_deny[i].load(Ordering::Relaxed),
-                )
-            })
+            .map(|(i, &reason)| (reason, self.inner.proxy_deny[i].load(Ordering::Relaxed)))
             .collect()
     }
 
@@ -587,10 +582,7 @@ mod tests {
         assert_eq!(s.proxy_deny_count("rate_limit"), 0);
         let gauges = s.proxy_deny_gauges();
         assert_eq!(gauges.len(), PROXY_DENY_REASONS.len());
-        assert_eq!(
-            gauges.iter().find(|(r, _)| *r == "smuggling").unwrap().1,
-            2
-        );
+        assert_eq!(gauges.iter().find(|(r, _)| *r == "smuggling").unwrap().1, 2);
         assert_eq!(gauges.iter().find(|(r, _)| *r == "other").unwrap().1, 1);
     }
 
@@ -606,7 +598,10 @@ mod tests {
         assert_eq!(v["reason"], "untrusted_or_disabled");
         assert_eq!(v["stage"], "plaintext");
         assert!(v["request_id"].is_null());
-        assert_eq!(s.proxy_reject_count("untrusted_or_disabled", "plaintext"), 1);
+        assert_eq!(
+            s.proxy_reject_count("untrusted_or_disabled", "plaintext"),
+            1
+        );
     }
 
     #[test]
@@ -621,7 +616,10 @@ mod tests {
 
         assert_eq!(s.proxy_reject_count("malformed", "after_tls"), 2);
         assert_eq!(s.proxy_reject_count("other", "plaintext"), 1);
-        assert_eq!(s.proxy_reject_count("untrusted_or_disabled", "plaintext"), 0);
+        assert_eq!(
+            s.proxy_reject_count("untrusted_or_disabled", "plaintext"),
+            0
+        );
     }
 
     #[test]

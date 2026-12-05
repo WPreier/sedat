@@ -689,7 +689,10 @@ mod tests {
         assert!(!report.failed_names().contains(&"hardening_seccomp".into()));
         let reply = report.format_reply();
         assert!(reply.contains("FAIL hardening_landlock"), "{reply}");
-        assert!(reply.contains("PASS hardening_seccomp mode=required"), "{reply}");
+        assert!(
+            reply.contains("PASS hardening_seccomp mode=required"),
+            "{reply}"
+        );
     }
 
     #[test]
