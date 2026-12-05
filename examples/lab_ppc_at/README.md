@@ -11,7 +11,8 @@ Du brauchst: Docker Desktop, Zugriff auf die Zone **ppc.at** (Nameserver / Zonen
 
 ```text
 Browser / curl
-    → Port 80/443 auf deinem PC
+    → Host-Port 8080 (HTTP) / 8443 (HTTPS) auf deinem PC
+      (Container intern weiter 80/443; Windows blockiert oft die echten 80/443)
     → SeDat (HTTPS, Zertifikat von Let’s Encrypt Staging, DNS-01)
     → Seda (Hello-Seite unter /hello/ aus dem Arbeitsspeicher)
 ```

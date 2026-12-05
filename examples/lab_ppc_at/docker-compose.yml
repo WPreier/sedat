@@ -30,10 +30,11 @@ services:
       - ./config/sedat.toml:/app/config.toml:ro
       - ./state:/var/lib/sedat
       - sedat-run:/run/sedat
+    # Windows oft: :80/:443 belegt/gesperrt (Hyper-V, IIS, excludedportrange).
+    # Host → Container: HTTP-Redirect 8080→80, HTTPS 8443→443.
     ports:
-      - "80:80"
-      - "443:443"
-      - "8080:8080"
+      - "8080:80"
+      - "8443:443"
     command: ["--config", "/app/config.toml"]
     user: "0:0"
     depends_on:

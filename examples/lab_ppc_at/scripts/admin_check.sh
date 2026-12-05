@@ -21,6 +21,7 @@ dig +short TXT "_acme-challenge.${HOST}" @8.8.8.8 || true
 echo "== sedat logs =="
 docker compose logs --tail=60 sedat
 
-echo "== local TLS (Hosts→127.0.0.1 empfohlen) =="
-echo | openssl s_client -connect "127.0.0.1:443" -servername "$HOST" 2>/dev/null \
+HTTPS_PORT="${LAB_HTTPS_PORT:-8443}"
+echo "== local TLS :$HTTPS_PORT (Hosts→127.0.0.1 empfohlen) =="
+echo | openssl s_client -connect "127.0.0.1:${HTTPS_PORT}" -servername "$HOST" 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates 2>/dev/null || true
