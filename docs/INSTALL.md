@@ -143,7 +143,8 @@ nicht exposed.
 4. Nach erfolgreichem Staging auf `production` wechseln und Prozess **neu starten**,
    wenn ACME zuvor cold war (`restart_required` / P15.3).
 
-Schrittführung (eine Site + Apex/Wildcard): **[ACME_DNS01.md](ACME_DNS01.md)**.  
+Schrittführung (eine Site + Apex/Wildcard): **[ACME_DNS01.md](ACME_DNS01.md)** ·
+ausführlich [ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md).  
 Felder: [CONFIG.md](CONFIG.md), Provider: [phases/P13_02_dns_providers.md](phases/P13_02_dns_providers.md).
 
 ## Verifikation nach Start

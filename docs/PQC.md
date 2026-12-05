@@ -2,6 +2,8 @@
 
 Stand: Dezember 2026. Diese Seite fasst **was heute empfohlen und verbreitet ist**, **was Let’s Encrypt plant**, und **was SeDat konkret tun muss**.
 
+Ausführliche Lesefassung: **[PQC_AUSFUEHRLICH.md](PQC_AUSFUEHRLICH.md)**.
+
 ## Kurzfazit
 
 | Ebene | Stand der Technik (empfohlen) | SeDat heute | Aktion |

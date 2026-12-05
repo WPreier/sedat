@@ -2,6 +2,9 @@
 
 Anleitung für **eine Website (feste Hostnamen)** und für eine **komplette Domain inkl. Wildcard**. Primär Linux; Secrets nie in Git.
 
+Ausführliche Betriebsanleitung (Staging→Production, Checks, Troubleshooting):
+**[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md)**.
+
 Voraussetzungen: SeDat installiert ([INSTALL.md](INSTALL.md)), Port **443/tcp** (und optional **80/tcp** nur für HTTPS-Redirect) erreichbar. DNS-01 braucht **kein** HTTP-01 und **kein** Port 80 für die Challenge.
 
 ## Welche Variante brauche ich?
@@ -122,7 +125,7 @@ prefix = "/"
 upstream = "http://127.0.0.1:9080"
 ```
 
-**DNS-Verhalten bei Apex+Wildcard:** Let’s Encrypt erzeugt typischerweise zwei Authorizations. Beide DNS-01-Challenges nutzen denselben Namen `_acme-challenge.example.com` mit **unterschiedlichen** TXT-Werten. SeDat/Cloudflare müssen **beide** Records gleichzeitig halten (nicht überschreiben), bis die Validierung durch ist – danach Cleanup. Mehrere TXT am gleichen Namen sind erlaubt und bei LE üblich.
+**DNS-Verhalten bei Apex+Wildcard:** Let’s Encrypt erzeugt typischerweise zwei Authorizations. Beide DNS-01-Challenges nutzen denselben Namen `_acme-challenge.example.com` mit **unterschiedlichen** TXT-Werten. SeDat (Cloudflare/`file`, ab v0.1.45) hält **beide** Records gleichzeitig; Cleanup entfernt nur eigene Einträge. Mehrere TXT am gleichen Namen sind bei LE üblich.
 
 ### 3. Staging prüfen, dann Production
 

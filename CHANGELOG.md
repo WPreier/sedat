@@ -5,6 +5,22 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.45] – 2026-12-05
+
+### Fixed
+
+- **ACME DNS-01 apex+wildcard:** strip `*.` for challenge FQDN; Cloudflare keeps
+  multiple TXT values and deletes only owned record IDs; cleanup also after
+  failed Cloudflare orders. File provider appends multi-TXT lines.
+- **ACME bootstrap:** self-signed install no longer calls DNS `present`
+  (removed orphan `self-signed-dev` TXT risk).
+
+### Added
+
+- Detailed guides [docs/ACME_DNS01_AUSFUEHRLICH.md](docs/ACME_DNS01_AUSFUEHRLICH.md)
+  and [docs/PQC_AUSFUEHRLICH.md](docs/PQC_AUSFUEHRLICH.md); README / INSTALL /
+  OPERATIONS / PQC cross-links.
+
 ## [0.1.44] – 2026-12-05
 
 ### Added

@@ -89,7 +89,17 @@ impl AcmeManager {
         info!(%directory, domains = ?cfg.domains, "ACME order starting");
         let dns = dns_from_config(&cfg);
 
-        match issue_certificate(&cfg, &self.paths, dns.as_ref(), &directory).await {
+        let result = issue_certificate(&cfg, &self.paths, dns.as_ref(), &directory).await;
+        // Cloudflare tracks IDs created by this order, so it can also clean up a partial order.
+        if result.is_ok() || cfg.dns_provider == "cloudflare" {
+            for domain in &cfg.domains {
+                if let Err(error) = dns.cleanup(domain).await {
+                    warn!(%domain, %error, "ACME DNS-01 cleanup failed");
+                }
+            }
+        }
+
+        match result {
             Ok((cert_pem, key_pem)) => {
                 self.install_cert(&cert_pem, &key_pem)?;
                 Ok(())
@@ -121,6 +131,9 @@ impl AcmeManager {
     }
 
     /// Install a self-signed cert for configured domains (dev / offline tests).
+    ///
+    /// Does **not** touch DNS providers — bootstrap must never publish a
+    /// placeholder TXT (e.g. Cloudflare would leave an orphan record).
     pub async fn install_self_signed_for_domains(&self) -> Result<(), String> {
         let cfg = self.config_snapshot();
         let names = if cfg.domains.is_empty() {
@@ -128,9 +141,6 @@ impl AcmeManager {
         } else {
             cfg.domains.clone()
         };
-        let domain = names[0].clone();
-        let dns = dns_from_config(&cfg);
-        let _ = dns.present(&domain, "self-signed-dev").await;
         let cert = rcgen::generate_simple_self_signed(names).map_err(|e| e.to_string())?;
         let cert_pem = cert.cert.pem().into_bytes();
         let key_pem = cert.key_pair.serialize_pem().into_bytes();
@@ -366,10 +376,6 @@ async fn issue_certificate(
     }
     let cert_pem = cert_pem.ok_or_else(|| "ACME certificate not issued in time".to_string())?;
     let key_pem = key_pair.serialize_pem().into_bytes();
-
-    for d in &cfg.domains {
-        let _ = dns.cleanup(d).await;
-    }
 
     Ok((cert_pem, key_pem))
 }
