@@ -30,8 +30,8 @@ renew_days_before = 30
 host = "sedat-lab.ppc.at"
 [[routes.hosts.paths]]
 prefix = "/"
-upstream = "http://seda:9080"
-upstream_allowlist = ["seda", "172.16.0.0/12", "10.0.0.0/8"]
+upstream = "http://172.28.0.10:9080"
+upstream_allowlist = ["172.28.0.10", "172.28.0.0/24"]
 
 [proxy_protocol]
 outbound = "v2"

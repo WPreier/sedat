@@ -15,10 +15,9 @@ services:
       - ./site/hello:/srv/hello:ro
       - seda-state:/var/lib/seda
     command: ["--config", "/etc/seda/seda.toml"]
-    expose:
-      - "9080"
     networks:
-      - lab
+      lab:
+        ipv4_address: 172.28.0.10
     restart: unless-stopped
     user: "0:0"
 
@@ -30,8 +29,7 @@ services:
       - ./config/sedat.toml:/app/config.toml:ro
       - ./state:/var/lib/sedat
       - sedat-run:/run/sedat
-    # Windows oft: :80/:443 belegt/gesperrt (Hyper-V, IIS, excludedportrange).
-    # Host → Container: HTTP-Redirect 8080→80, HTTPS 8443→443.
+    # Windows oft: :80/:443 belegt — Host 8080/8443 → Container 80/443
     ports:
       - "8080:80"
       - "8443:443"
@@ -40,7 +38,8 @@ services:
     depends_on:
       - seda
     networks:
-      - lab
+      lab:
+        ipv4_address: 172.28.0.20
     restart: unless-stopped
     cap_add:
       - NET_BIND_SERVICE
@@ -48,6 +47,9 @@ services:
 networks:
   lab:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   seda-state:

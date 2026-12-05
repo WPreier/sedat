@@ -95,6 +95,15 @@ docker compose ps
 
 Zwei Container: `seda` (Inhalt) und `sedat` (TLS/Proxy).
 
+**Ports auf dem PC:** `http://…:8080` und `https://…:8443` (nicht 80/443).  
+Unter Windows sind 80/443 häufig durch Hyper-V/IIS/`excludedportrange` gesperrt – deshalb diese Abbildung. Prüfen mit:
+
+```powershell
+netsh interface ipv4 show excludedportrange protocol=tcp
+```
+
+Wenn du später echte 80/443 freibekommst, in `docker-compose.yml` wieder `"80:80"` / `"443:443"` setzen.
+
 ### Schritt 5 – Challenge-Datei beobachten
 
 In einem **zweiten** PowerShell-Fenster:
@@ -165,11 +174,11 @@ docker compose logs --tail=100 sedat
 Erfolg: Hinweise auf ausgestelltes Zertifikat / `certificate installed`.  
 Staging-Zertifikate sind im Browser **nicht** vertrauenswürdig – das ist normal.
 
-Lokal prüfen (Hosts-Eintrag vorausgesetzt):
+Lokal prüfen (Hosts-Eintrag vorausgesetzt; **Port 8443**):
 
 ```powershell
-curl.exe -k -I https://sedat-lab.ppc.at/hello/
-curl.exe -k https://sedat-lab.ppc.at/hello/
+curl.exe -k -I https://sedat-lab.ppc.at:8443/hello/
+curl.exe -k https://sedat-lab.ppc.at:8443/hello/
 ```
 
 `-k` ignoriert die Staging-Warnung. Später mit Production-Zertifikat ohne `-k`.
@@ -190,26 +199,30 @@ docker compose up -d --force-recreate sedat
 
 ### Lokal (empfohlen ohne öffentliche IP)
 
+Ports: **8080** = HTTP-Redirect, **8443** = HTTPS.
+
 ```powershell
-curl.exe -k -I http://sedat-lab.ppc.at/
-curl.exe -k -I https://sedat-lab.ppc.at/hello/
-curl.exe -k https://sedat-lab.ppc.at/hello/
-curl.exe -k -I https://sedat-lab.ppc.at/sedat
-curl.exe -k -I https://sedat-lab.ppc.at/seda
-curl.exe -k -I https://sedat-lab.ppc.at/no-such-page
+curl.exe -k -I http://sedat-lab.ppc.at:8080/
+curl.exe -k -I https://sedat-lab.ppc.at:8443/hello/
+curl.exe -k https://sedat-lab.ppc.at:8443/hello/
+curl.exe -k -I https://sedat-lab.ppc.at:8443/sedat
+curl.exe -k -I https://sedat-lab.ppc.at:8443/seda
+curl.exe -k -I https://sedat-lab.ppc.at:8443/no-such-page
 ```
+
+Im Browser: `https://sedat-lab.ppc.at:8443/hello/` (Staging-Warnung bestätigen).
 
 | URL | Erwartung |
 |-----|-----------|
 | `/hello/` | 200, Text „Hello from SeDat + Seda“ |
 | `/sedat`, `/seda` | 200 (Doku) |
 | unbekannter Pfad | 404 |
-| `http://…/` | Redirect auf HTTPS |
+| `http://…:8080/` | Redirect auf HTTPS |
 
 Optional PQC-Gruppe (OpenSSL 3.5+):
 
 ```powershell
-echo | openssl s_client -connect 127.0.0.1:443 -servername sedat-lab.ppc.at -groups X25519MLKEM768:X25519 2>$null | findstr /i group
+echo | openssl s_client -connect 127.0.0.1:8443 -servername sedat-lab.ppc.at -groups X25519MLKEM768:X25519 2>$null | findstr /i group
 ```
 
 ### Von außen

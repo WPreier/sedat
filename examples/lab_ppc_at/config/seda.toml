@@ -1,4 +1,5 @@
 # Seda lab backend for sedat-lab.ppc.at (schema 2)
+# Listen must be loopback/private (Seda rejects 0.0.0.0).
 schema_version = 2
 
 [server]
@@ -6,8 +7,7 @@ state_dir = "/var/lib/seda"
 admin_socket = "/run/seda/admin.sock"
 
 [trust]
-# Docker bridge + loopback — SeDat container peers
-allowed_peers = ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+allowed_peers = ["127.0.0.1/32", "::1/128", "172.28.0.0/24", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 [proxy]
 protocol = "v2"
@@ -19,7 +19,7 @@ sedat_path = "/sedat"
 seda_path = "/seda"
 
 [sites.site1]
-listen = "0.0.0.0:9080"
+listen = "172.28.0.10:9080"
 
 [[sites.site1.roots]]
 path = "/hello"
