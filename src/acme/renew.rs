@@ -186,6 +186,18 @@ impl AcmeManager {
                     }
                 }
                 RenewSchedule::Later { at, reason } => {
+                    // Boot self-signed placeholder must not block the first real ACME order.
+                    if cert_is_bootstrap_placeholder(&self.paths.cert_path) {
+                        info!("bootstrap/self-signed cert on disk; issuing ACME certificate");
+                        match self.order_once().await {
+                            Ok(()) => backoff = Duration::from_secs(30),
+                            Err(_) => {
+                                tokio::time::sleep(backoff).await;
+                                backoff = (backoff * 2).min(max_backoff);
+                            }
+                        }
+                        continue;
+                    }
                     let now = SystemTime::now();
                     let delay = sleep_until(now, at, max_sleep);
                     info!(reason, ?delay, "ACME renewal sleep");
@@ -407,6 +419,18 @@ async fn issue_certificate(
     let key_pem = key_pair.serialize_pem().into_bytes();
 
     Ok((cert_pem, key_pem))
+}
+
+/// True when on-disk leaf is not from Let's Encrypt / Pebble (boot self-signed).
+fn cert_is_bootstrap_placeholder(cert_path: &std::path::Path) -> bool {
+    let Ok(pem) = std::fs::read(cert_path) else {
+        return true;
+    };
+    let text = String::from_utf8_lossy(&pem);
+    !(text.contains("Let's Encrypt")
+        || text.contains("ISRG")
+        || text.contains("Pebble")
+        || text.contains("(STAGING)"))
 }
 
 #[cfg(test)]
