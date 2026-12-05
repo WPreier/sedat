@@ -421,16 +421,29 @@ async fn issue_certificate(
     Ok((cert_pem, key_pem))
 }
 
-/// True when on-disk leaf is not from Let's Encrypt / Pebble (boot self-signed).
+/// True when on-disk leaf looks like the boot self-signed (not an ACME CA leaf).
 fn cert_is_bootstrap_placeholder(cert_path: &std::path::Path) -> bool {
     let Ok(pem) = std::fs::read(cert_path) else {
         return true;
     };
-    let text = String::from_utf8_lossy(&pem);
-    !(text.contains("Let's Encrypt")
-        || text.contains("ISRG")
-        || text.contains("Pebble")
-        || text.contains("(STAGING)"))
+    let Ok((_, cert)) = x509_parser::pem::parse_x509_pem(&pem) else {
+        return true;
+    };
+    let Ok(x509) = cert.parse_x509() else {
+        return true;
+    };
+    let issuer = x509.issuer().to_string();
+    let subject = x509.subject().to_string();
+    // Self-signed bootstrap: issuer == subject. ACME leaves have a distinct CA issuer.
+    if issuer == subject {
+        return true;
+    }
+    let lower = issuer.to_ascii_lowercase();
+    !(lower.contains("let's encrypt")
+        || lower.contains("lets encrypt")
+        || lower.contains("isrg")
+        || lower.contains("pebble")
+        || lower.contains("staging"))
 }
 
 #[cfg(test)]
