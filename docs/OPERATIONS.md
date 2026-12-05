@@ -104,7 +104,10 @@ Seccomp modes: [phases/P10_09_seccomp_bpf.md](phases/P10_09_seccomp_bpf.md).
 
 - Dev/staging endpoint by default; **Pebble** alias `acme.directory = "pebble"` for local CA tests.
 - Production: set `acme.directory = "production"` explicitly.
-- DNS-01 provider trait; file/manual + Cloudflare stub.
+- DNS-01 providers: `file`, **Cloudflare** (API), `webhook`. Apex+wildcard share
+  `_acme-challenge.<apex>` with multiple TXT values; Cloudflare tracks owned
+  record IDs. Guides: [ACME_DNS01.md](ACME_DNS01.md),
+  [ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md).
 - Account JSON persisted under state dir.
 - Full DNS-01 order/finalize path; on failure previous cert stays active.
 - CI: GitHub Actions job `pebble-issue` and Compose service `pebble-issue` (profile `acme`) with `PEBBLE_VA_ALWAYS_VALID=1` — no LE staging network.
@@ -130,6 +133,7 @@ docker compose -f docker-compose.dev.yml --profile acme run --rm pebble-issue
 # scripts/ci_pebble_issue.sh
 ```
 
+Prod DNS-01 (Site & Wildcard): [ACME_DNS01.md](ACME_DNS01.md).  
 See `examples/acme_staging/README.md` and [ROADMAP_P09.md](ROADMAP_P09.md).
 
 ## ACME ARI (renewal scheduling)

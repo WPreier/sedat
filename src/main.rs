@@ -115,19 +115,24 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
             tls_state = Some(TlsState::new(sc));
         } else if cfg.acme.enabled {
             let paths = AcmePaths::new(&cfg.server.state_dir);
-            let mgr = AcmeManager::new(cfg.acme.clone(), paths, None);
-            mgr.install_self_signed_for_domains()
-                .await
-                .map_err(anyhow::Error::msg)?;
-            let (cert, key) = acme::load_existing_cert(&mgr.paths)?
-                .ok_or_else(|| anyhow::anyhow!("ACME self-signed install produced no cert"))?;
+            // Keep an existing leaf (LE or prior). Self-signed only when nothing on disk —
+            // otherwise every restart would replace the cert and ACME would sleep until expiry.
+            let (cert, key) = match acme::load_existing_cert(&paths)? {
+                Some(pair) => pair,
+                None => {
+                    let bootstrap = AcmeManager::new(cfg.acme.clone(), paths.clone(), None);
+                    bootstrap
+                        .install_self_signed_for_domains()
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    acme::load_existing_cert(&paths)?.ok_or_else(|| {
+                        anyhow::anyhow!("ACME self-signed install produced no cert")
+                    })?
+                }
+            };
             let sc = tls::server_config_from_pem(&cert, &key)?;
             let ts = TlsState::new(sc);
-            let mgr = AcmeManager::new(
-                cfg.acme.clone(),
-                AcmePaths::new(&cfg.server.state_dir),
-                Some(ts.clone()),
-            );
+            let mgr = AcmeManager::new(cfg.acme.clone(), paths, Some(ts.clone()));
             tls_state = Some(ts);
             let mgr = Arc::new(mgr);
             acme_mgr = Some(mgr.clone());

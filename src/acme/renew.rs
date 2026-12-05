@@ -89,7 +89,17 @@ impl AcmeManager {
         info!(%directory, domains = ?cfg.domains, "ACME order starting");
         let dns = dns_from_config(&cfg);
 
-        match issue_certificate(&cfg, &self.paths, dns.as_ref(), &directory).await {
+        let result = issue_certificate(&cfg, &self.paths, dns.as_ref(), &directory).await;
+        // Cloudflare tracks IDs created by this order, so it can also clean up a partial order.
+        if result.is_ok() || cfg.dns_provider == "cloudflare" {
+            for domain in &cfg.domains {
+                if let Err(error) = dns.cleanup(domain).await {
+                    warn!(%domain, %error, "ACME DNS-01 cleanup failed");
+                }
+            }
+        }
+
+        match result {
             Ok((cert_pem, key_pem)) => {
                 self.install_cert(&cert_pem, &key_pem)?;
                 Ok(())
@@ -121,6 +131,9 @@ impl AcmeManager {
     }
 
     /// Install a self-signed cert for configured domains (dev / offline tests).
+    ///
+    /// Does **not** touch DNS providers — bootstrap must never publish a
+    /// placeholder TXT (e.g. Cloudflare would leave an orphan record).
     pub async fn install_self_signed_for_domains(&self) -> Result<(), String> {
         let cfg = self.config_snapshot();
         let names = if cfg.domains.is_empty() {
@@ -128,9 +141,6 @@ impl AcmeManager {
         } else {
             cfg.domains.clone()
         };
-        let domain = names[0].clone();
-        let dns = dns_from_config(&cfg);
-        let _ = dns.present(&domain, "self-signed-dev").await;
         let cert = rcgen::generate_simple_self_signed(names).map_err(|e| e.to_string())?;
         let cert_pem = cert.cert.pem().into_bytes();
         let key_pem = cert.key_pair.serialize_pem().into_bytes();
@@ -176,6 +186,18 @@ impl AcmeManager {
                     }
                 }
                 RenewSchedule::Later { at, reason } => {
+                    // Boot self-signed placeholder must not block the first real ACME order.
+                    if cert_is_bootstrap_placeholder(&self.paths.cert_path) {
+                        info!("bootstrap/self-signed cert on disk; issuing ACME certificate");
+                        match self.order_once().await {
+                            Ok(()) => backoff = Duration::from_secs(30),
+                            Err(_) => {
+                                tokio::time::sleep(backoff).await;
+                                backoff = (backoff * 2).min(max_backoff);
+                            }
+                        }
+                        continue;
+                    }
                     let now = SystemTime::now();
                     let delay = sleep_until(now, at, max_sleep);
                     info!(reason, ?delay, "ACME renewal sleep");
@@ -296,26 +318,55 @@ async fn issue_certificate(
         .await
         .map_err(|e| format!("ACME new_order: {e}"))?;
 
-    let mut authorizations = order.authorizations();
-    while let Some(result) = authorizations.next().await {
-        let mut authz = result.map_err(|e| format!("ACME authorizations: {e}"))?;
-        let domain = authz.identifier().to_string();
-        let mut challenge = authz
-            .challenge(ChallengeType::Dns01)
-            .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
-        let dns_value = challenge.key_authorization().dns_value();
-        dns.present(&domain, &dns_value)
-            .await
-            .map_err(|e| format!("dns present: {e}"))?;
-        challenge
-            .set_ready()
-            .await
-            .map_err(|e| format!("set_challenge_ready: {e}"))?;
+    // Pass 1: publish all TXT records (needed before any set_ready for apex+wildcard).
+    {
+        let mut authorizations = order.authorizations();
+        while let Some(result) = authorizations.next().await {
+            let mut authz = result.map_err(|e| format!("ACME authorizations: {e}"))?;
+            let domain = authz.identifier().to_string();
+            let challenge = authz
+                .challenge(ChallengeType::Dns01)
+                .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
+            let dns_value = challenge.key_authorization().dns_value();
+            dns.present(&domain, &dns_value)
+                .await
+                .map_err(|e| format!("dns present: {e}"))?;
+            info!(%domain, "DNS-01 TXT presented");
+        }
     }
 
-    // Poll until ready (Pebble with ALWAYS_VALID is fast).
+    if cfg.dns_propagation_wait_secs > 0 {
+        info!(
+            secs = cfg.dns_propagation_wait_secs,
+            "waiting for DNS propagation (set TXT records now if using file provider)"
+        );
+        tokio::time::sleep(Duration::from_secs(cfg.dns_propagation_wait_secs)).await;
+    }
+
+    // Pass 2: mark challenges ready after optional manual DNS wait.
+    {
+        let mut authorizations = order.authorizations();
+        while let Some(result) = authorizations.next().await {
+            let mut authz = result.map_err(|e| format!("ACME authorizations (ready): {e}"))?;
+            let domain = authz.identifier().to_string();
+            let mut challenge = authz
+                .challenge(ChallengeType::Dns01)
+                .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
+            challenge
+                .set_ready()
+                .await
+                .map_err(|e| format!("set_challenge_ready ({domain}): {e}"))?;
+        }
+    }
+
+    // Poll until ready (longer window when operators needed time for manual DNS).
+    let poll_rounds: u32 = if cfg.dns_propagation_wait_secs > 0 {
+        120
+    } else {
+        40
+    };
     let mut delay = Duration::from_millis(250);
-    for _ in 0..40 {
+    for _ in 0..poll_rounds {
         tokio::time::sleep(delay).await;
         let state = order
             .refresh()
@@ -367,11 +418,32 @@ async fn issue_certificate(
     let cert_pem = cert_pem.ok_or_else(|| "ACME certificate not issued in time".to_string())?;
     let key_pem = key_pair.serialize_pem().into_bytes();
 
-    for d in &cfg.domains {
-        let _ = dns.cleanup(d).await;
-    }
-
     Ok((cert_pem, key_pem))
+}
+
+/// True when on-disk leaf looks like the boot self-signed (not an ACME CA leaf).
+fn cert_is_bootstrap_placeholder(cert_path: &std::path::Path) -> bool {
+    let Ok(pem) = std::fs::read(cert_path) else {
+        return true;
+    };
+    let Ok((_, cert)) = x509_parser::pem::parse_x509_pem(&pem) else {
+        return true;
+    };
+    let Ok(x509) = cert.parse_x509() else {
+        return true;
+    };
+    let issuer = x509.issuer().to_string();
+    let subject = x509.subject().to_string();
+    // Self-signed bootstrap: issuer == subject. ACME leaves have a distinct CA issuer.
+    if issuer == subject {
+        return true;
+    }
+    let lower = issuer.to_ascii_lowercase();
+    !(lower.contains("let's encrypt")
+        || lower.contains("lets encrypt")
+        || lower.contains("isrg")
+        || lower.contains("pebble")
+        || lower.contains("staging"))
 }
 
 #[cfg(test)]

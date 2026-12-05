@@ -161,6 +161,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
     );
     push(
         &mut out,
+        "acme.dns_propagation_wait_secs",
+        &old.acme.dns_propagation_wait_secs.to_string(),
+        &new.acme.dns_propagation_wait_secs.to_string(),
+    );
+    push(
+        &mut out,
         "acme.dns_webhook_url",
         &old.acme.dns_webhook_url,
         &new.acme.dns_webhook_url,
@@ -522,10 +528,7 @@ mod tests {
         b.server.listen = "127.0.0.1:18080".into();
         let gauges = restart_required_gauges(&boot, &b);
         assert_eq!(gauges.len(), RESTART_ONLY_KEYS.len());
-        let listen = gauges
-            .iter()
-            .find(|(k, _)| *k == "server.listen")
-            .unwrap();
+        let listen = gauges.iter().find(|(k, _)| *k == "server.listen").unwrap();
         assert_eq!(listen.1, 1);
         assert!(gauges
             .iter()

@@ -2,6 +2,7 @@
 //!
 //! Built-ins: `file` (default / staging-safe), `cloudflare` (API), `webhook` (generic HTTP).
 
+use std::collections::HashMap;
 use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::rt::TokioExecutor;
 use serde_json::{json, Value};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Env override for Cloudflare API token (wins over config when non-empty).
 pub const CLOUDFLARE_TOKEN_ENV: &str = "SEDAT_CLOUDFLARE_API_TOKEN";
@@ -115,10 +116,16 @@ impl DnsHttpTransport for HyperDnsTransport {
     }
 }
 
-/// ACME challenge FQDN (`_acme-challenge.` + domain, trailing dot stripped).
+fn challenge_domain(domain: &str) -> &str {
+    domain
+        .strip_prefix("*.")
+        .unwrap_or(domain)
+        .trim_end_matches('.')
+}
+
+/// ACME challenge FQDN for a DNS identifier, with wildcard prefix and trailing dot removed.
 pub fn challenge_fqdn(domain: &str) -> String {
-    let d = domain.trim_end_matches('.');
-    format!("_acme-challenge.{d}")
+    format!("_acme-challenge.{}", challenge_domain(domain))
 }
 
 /// Resolve secret: non-empty env wins, else config value.
@@ -154,8 +161,23 @@ impl DnsProvider for FileDnsProvider {
             if let Some(parent) = self.path.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let body = format!("_acme-challenge.{domain}. IN TXT \"{token}\"\n");
-            fs::write(&self.path, &body).map_err(|e| e.to_string())?;
+            let fqdn = challenge_fqdn(domain);
+            let line = format!("{fqdn}. IN TXT \"{token}\"");
+            let mut body = if self.path.exists() {
+                fs::read_to_string(&self.path).map_err(|e| e.to_string())?
+            } else {
+                String::new()
+            };
+            // Apex + wildcard share one FQDN with two TXT values — append, don't replace.
+            let already = body.lines().any(|existing| existing.trim() == line);
+            if !already {
+                if !body.is_empty() && !body.ends_with('\n') {
+                    body.push('\n');
+                }
+                body.push_str(&line);
+                body.push('\n');
+                fs::write(&self.path, &body).map_err(|e| e.to_string())?;
+            }
             info!(file = %self.path.display(), domain, "DNS-01 challenge written (file provider)");
             Ok(())
         })
@@ -163,10 +185,31 @@ impl DnsProvider for FileDnsProvider {
 
     fn cleanup<'a>(
         &'a self,
-        _domain: &'a str,
+        domain: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            let _ = fs::remove_file(&self.path);
+            if !self.path.exists() {
+                return Ok(());
+            }
+            let fqdn = challenge_fqdn(domain);
+            let prefix = format!("{fqdn}. IN TXT ");
+            let body = fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+            let kept: String = body
+                .lines()
+                .filter(|line| {
+                    let t = line.trim();
+                    t.is_empty() || !t.starts_with(&prefix)
+                })
+                .fold(String::new(), |mut out, line| {
+                    out.push_str(line);
+                    out.push('\n');
+                    out
+                });
+            if kept.trim().is_empty() {
+                let _ = fs::remove_file(&self.path);
+            } else {
+                fs::write(&self.path, kept).map_err(|e| e.to_string())?;
+            }
             Ok(())
         })
     }
@@ -180,6 +223,14 @@ pub struct CloudflareDnsProvider {
     /// API base (default `https://api.cloudflare.com/client/v4`); override in tests.
     api_base: String,
     http: Arc<dyn DnsHttpTransport>,
+    // Each ACME order has its own provider and tracks only the IDs it created.
+    records: tokio::sync::Mutex<HashMap<String, Vec<CloudflareRecord>>>,
+}
+
+struct CloudflareRecord {
+    zone_id: String,
+    id: String,
+    content: String,
 }
 
 impl CloudflareDnsProvider {
@@ -190,6 +241,7 @@ impl CloudflareDnsProvider {
             zone_id,
             api_base: "https://api.cloudflare.com/client/v4".into(),
             http: Arc::new(HyperDnsTransport::try_new()?),
+            records: tokio::sync::Mutex::default(),
         })
     }
 
@@ -205,6 +257,7 @@ impl CloudflareDnsProvider {
             zone_id,
             api_base: api_base.into(),
             http,
+            records: tokio::sync::Mutex::default(),
         }
     }
 
@@ -225,8 +278,7 @@ impl CloudflareDnsProvider {
         if let Some(z) = self.zone_id.as_ref().filter(|s| !s.is_empty()) {
             return Ok(z.clone());
         }
-        let d = domain.trim_end_matches('.');
-        let mut labels: Vec<&str> = d.split('.').collect();
+        let mut labels: Vec<&str> = challenge_domain(domain).split('.').collect();
         while labels.len() >= 2 {
             let candidate = labels.join(".");
             let url = format!(
@@ -267,44 +319,26 @@ impl CloudflareDnsProvider {
         ))
     }
 
-    async fn list_txt_ids(&self, zone_id: &str, fqdn: &str) -> Result<Vec<String>, String> {
-        let url = format!(
-            "{}/zones/{zone_id}/dns_records?type=TXT&name={}",
-            self.api_base,
-            urlencoding_lite(fqdn)
-        );
-        let (status, body) = self
-            .http
-            .send(Method::GET, &url, self.auth_headers()?, None)
-            .await?;
-        if !(200..300).contains(&status) {
-            return Err(format!(
-                "cloudflare list TXT HTTP {status}: {}",
-                truncate(&body, 200)
-            ));
-        }
-        let v: Value =
-            serde_json::from_str(&body).map_err(|e| format!("cloudflare list TXT JSON: {e}"))?;
-        let mut ids = Vec::new();
-        if let Some(arr) = v.get("result").and_then(|r| r.as_array()) {
-            for rec in arr {
-                if let Some(id) = rec.get("id").and_then(|x| x.as_str()) {
-                    ids.push(id.to_string());
-                }
-            }
-        }
-        Ok(ids)
-    }
-
     async fn delete_record(&self, zone_id: &str, id: &str) -> Result<(), String> {
         let url = format!("{}/zones/{zone_id}/dns_records/{id}", self.api_base);
         let (status, body) = self
             .http
             .send(Method::DELETE, &url, self.auth_headers()?, None)
             .await?;
+        if status == StatusCode::NOT_FOUND.as_u16() {
+            return Ok(());
+        }
         if !(200..300).contains(&status) {
             return Err(format!(
                 "cloudflare delete TXT HTTP {status}: {}",
+                truncate(&body, 200)
+            ));
+        }
+        let response: Value =
+            serde_json::from_str(&body).map_err(|e| format!("cloudflare delete TXT JSON: {e}"))?;
+        if response.get("success") != Some(&Value::Bool(true)) {
+            return Err(format!(
+                "cloudflare delete TXT failed: {}",
                 truncate(&body, 200)
             ));
         }
@@ -320,11 +354,16 @@ impl DnsProvider for CloudflareDnsProvider {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             let fqdn = challenge_fqdn(domain);
-            let zone_id = self.resolve_zone_id(domain).await?;
-            // Replace any existing challenge TXT for this name (idempotent renewals).
-            for id in self.list_txt_ids(&zone_id, &fqdn).await? {
-                self.delete_record(&zone_id, &id).await?;
+            let mut records = self.records.lock().await;
+            let challenge_records = records.entry(fqdn.clone()).or_default();
+            if challenge_records
+                .iter()
+                .any(|record| record.content == token)
+            {
+                return Ok(());
             }
+
+            let zone_id = self.resolve_zone_id(domain).await?;
             let url = format!("{}/zones/{zone_id}/dns_records", self.api_base);
             let payload = json!({
                 "type": "TXT",
@@ -343,14 +382,25 @@ impl DnsProvider for CloudflareDnsProvider {
                     truncate(&body, 240)
                 ));
             }
-            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-            if v.get("success") == Some(&Value::Bool(false)) {
+            let response: Value = serde_json::from_str(&body)
+                .map_err(|e| format!("cloudflare create TXT JSON: {e}"))?;
+            if response.get("success") != Some(&Value::Bool(true)) {
                 return Err(format!(
                     "cloudflare create TXT failed: {}",
                     truncate(&body, 240)
                 ));
             }
+            let id = response
+                .pointer("/result/id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or("cloudflare create TXT: response has no record ID")?;
             info!(%fqdn, %zone_id, "DNS-01 TXT created (cloudflare)");
+            challenge_records.push(CloudflareRecord {
+                zone_id,
+                id: id.to_owned(),
+                content: token.to_owned(),
+            });
             Ok(())
         })
     }
@@ -360,21 +410,31 @@ impl DnsProvider for CloudflareDnsProvider {
         domain: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            if self.api_token.is_empty() {
-                warn!("cloudflare cleanup skipped: empty api token");
-                return Ok(());
-            }
             let fqdn = challenge_fqdn(domain);
-            let zone_id = match self.resolve_zone_id(domain).await {
-                Ok(z) => z,
-                Err(e) => {
-                    warn!(error = %e, "cloudflare cleanup: zone resolve failed");
-                    return Ok(());
-                }
+            let mut records = self.records.lock().await;
+            let Some(challenge_records) = records.get_mut(&fqdn) else {
+                return Ok(());
             };
-            for id in self.list_txt_ids(&zone_id, &fqdn).await? {
-                self.delete_record(&zone_id, &id).await?;
+
+            // Keep failed deletions available for a repeated cleanup in this order.
+            let mut first_error = None;
+            let mut index = 0;
+            while index < challenge_records.len() {
+                let record = &challenge_records[index];
+                match self.delete_record(&record.zone_id, &record.id).await {
+                    Ok(()) => {
+                        challenge_records.swap_remove(index);
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                        index += 1;
+                    }
+                }
             }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            records.remove(&fqdn);
             info!(%fqdn, "DNS-01 TXT cleaned (cloudflare)");
             Ok(())
         })
@@ -559,11 +619,6 @@ mod tests {
                 r#"{"success":true,"result":[{"id":"zone-1"}]}"#.into(),
             ),
             (
-                "dns_records?type=TXT".into(),
-                200,
-                r#"{"success":true,"result":[]}"#.into(),
-            ),
-            (
                 "/zones/zone-1/dns_records".into(),
                 200,
                 r#"{"success":true,"result":{"id":"rec-1"}}"#.into(),
@@ -587,6 +642,85 @@ mod tests {
                 && u.ends_with("/zones/zone-1/dns_records")
                 && b.as_ref().is_some_and(|s| s.contains("challenge-token"))
         }));
+    }
+
+    type ZoneRecords = HashMap<String, (String, String)>;
+
+    struct MockCloudflareZone {
+        records: Mutex<ZoneRecords>,
+    }
+
+    impl DnsHttpTransport for MockCloudflareZone {
+        fn send<'a>(
+            &'a self,
+            method: Method,
+            url: &'a str,
+            _headers: Vec<(String, String)>,
+            body: Option<String>,
+        ) -> Pin<Box<dyn Future<Output = DnsHttpResult> + Send + 'a>> {
+            Box::pin(async move {
+                const RECORDS_PATH: &str = "/zones/zone-1/dns_records";
+                let mut records = self.records.lock().unwrap();
+                if method == Method::POST && url.ends_with(RECORDS_PATH) {
+                    let body: Value = serde_json::from_str(&body.unwrap()).unwrap();
+                    assert_eq!(body["type"], "TXT");
+                    let name = body["name"].as_str().unwrap();
+                    let content = body["content"].as_str().unwrap();
+                    let id = format!("record-{content}");
+                    assert!(records
+                        .insert(id.clone(), (name.to_owned(), content.to_owned()))
+                        .is_none());
+                    return Ok((
+                        200,
+                        json!({"success": true, "result": {"id": id}}).to_string(),
+                    ));
+                }
+                if let Some((_, id)) = url.rsplit_once("/zones/zone-1/dns_records/") {
+                    assert_eq!(method, Method::DELETE);
+                    assert!(records.remove(id).is_some());
+                    return Ok((
+                        200,
+                        json!({"success": true, "result": {"id": id}}).to_string(),
+                    ));
+                }
+                Err(format!("unexpected Cloudflare request: {method} {url}"))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn cloudflare_keeps_apex_and_wildcard_txt_until_owned_cleanup() {
+        let fqdn = "_acme-challenge.example.com";
+        let foreign = (
+            "foreign-id".to_owned(),
+            (fqdn.to_owned(), "foreign".to_owned()),
+        );
+        let http = Arc::new(MockCloudflareZone {
+            records: Mutex::new(HashMap::from([foreign.clone()])),
+        });
+        let provider = CloudflareDnsProvider::with_transport(
+            "tok".into(),
+            Some("zone-1".into()),
+            "https://cf.test/client/v4",
+            http.clone(),
+        );
+
+        provider.present("example.com", "apex").await.unwrap();
+        provider.present("*.example.com", "wildcard").await.unwrap();
+        provider.present("*.example.com", "wildcard").await.unwrap();
+
+        assert_eq!(
+            *http.records.lock().unwrap(),
+            HashMap::from([
+                foreign.clone(),
+                ("record-apex".into(), (fqdn.into(), "apex".into())),
+                ("record-wildcard".into(), (fqdn.into(), "wildcard".into())),
+            ]),
+        );
+
+        provider.cleanup("*.example.com").await.unwrap();
+        provider.cleanup("example.com").await.unwrap();
+        assert_eq!(*http.records.lock().unwrap(), HashMap::from([foreign]));
     }
 
     #[tokio::test]
@@ -631,5 +765,36 @@ mod tests {
             challenge_fqdn("example.com."),
             "_acme-challenge.example.com"
         );
+    }
+
+    #[test]
+    fn challenge_fqdn_strips_wildcard_prefix() {
+        assert_eq!(
+            challenge_fqdn("*.example.com"),
+            "_acme-challenge.example.com"
+        );
+        assert_eq!(
+            challenge_fqdn("*.example.com."),
+            "_acme-challenge.example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_provider_keeps_apex_and_wildcard_txt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("challenge.txt");
+        let provider = FileDnsProvider::new(path.clone());
+
+        provider.present("example.com", "apex").await.unwrap();
+        provider.present("*.example.com", "wildcard").await.unwrap();
+        provider.present("*.example.com", "wildcard").await.unwrap();
+
+        let body = fs::read_to_string(&path).unwrap();
+        assert!(body.contains("_acme-challenge.example.com. IN TXT \"apex\""));
+        assert!(body.contains("_acme-challenge.example.com. IN TXT \"wildcard\""));
+        assert_eq!(body.lines().filter(|l| !l.trim().is_empty()).count(), 2);
+
+        provider.cleanup("*.example.com").await.unwrap();
+        assert!(!path.exists());
     }
 }

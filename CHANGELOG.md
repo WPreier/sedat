@@ -5,6 +5,73 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] – 2026-12-05
+
+### Fixed
+
+- **Proxy HTTP/2:** resolve hostname from `:authority` when `Host` is absent
+  (Chrome no longer gets `400 Missing Host`).
+- **ACME bootstrap:** keep existing leaf across restarts; detect LE staging
+  via X.509 issuer (not PEM ASCII); self-signed boot no longer blocks the
+  first Let’s Encrypt order.
+- **Lab / Docker:** host ports 8080/8443; build on `rust:bookworm` for glibc;
+  Seda listen on lab network IP `172.28.0.10`.
+
+### Added
+
+- **`acme.dns_propagation_wait_secs`:** after presenting all DNS-01 TXT values,
+  wait before `set_ready` (manual/`file` provider). Longer order poll when set.
+
+### Changed
+
+- **Docs / lab:** manual DNS (`file`) first; Cloudflare optional. Lab
+  [examples/lab_ppc_at/](examples/lab_ppc_at/) uses file + 180s wait; guide
+  covers no-public-IP testing via hosts file.
+- **SemVer:** minor bump for the ppc.at lab, PQC aws-lc-rs path, and ACME
+  DNS-01 operator guides shipped since 0.1.x.
+
+## [0.1.46] – 2026-12-05
+
+### Changed
+
+- **PQC hybrid KEX:** switch rustls / hyper-rustls / instant-acme / rcgen from
+  `ring` to **`aws-lc-rs`** so TLS 1.3 offers `X25519MLKEM768` by default
+  (classical leaf certs unchanged). ADR-011; selftest `tls_pq_kx`; cmake in
+  Dockerfile + CI. Docs: [PQC.md](docs/PQC.md), ARCHITECTURE, SECURITY.
+
+### Added
+
+- **Lab** [examples/lab_ppc_at/](examples/lab_ppc_at/): Docker Compose SeDat+Seda
+  Hello-Site for `sedat-lab.ppc.at` (DNS-01 Staging, PROXY v2, admin/user scripts).
+
+## [0.1.45] – 2026-12-05
+
+### Fixed
+
+- **ACME DNS-01 apex+wildcard:** strip `*.` for challenge FQDN; Cloudflare keeps
+  multiple TXT values and deletes only owned record IDs; cleanup also after
+  failed Cloudflare orders. File provider appends multi-TXT lines.
+- **ACME bootstrap:** self-signed install no longer calls DNS `present`
+  (removed orphan `self-signed-dev` TXT risk).
+
+### Added
+
+- Detailed guides [docs/ACME_DNS01_AUSFUEHRLICH.md](docs/ACME_DNS01_AUSFUEHRLICH.md)
+  and [docs/PQC_AUSFUEHRLICH.md](docs/PQC_AUSFUEHRLICH.md); README / INSTALL /
+  OPERATIONS / PQC cross-links.
+
+## [0.1.44] – 2026-12-05
+
+### Added
+
+- **PQC readiness:** [docs/PQC.md](docs/PQC.md) — LE/industry hybrid KEX
+  (`X25519MLKEM768`) now vs. PQ certificates later; SeDat `ring` → `aws-lc-rs`
+  migration checklist.
+- **ACME DNS-01 guide:** [docs/ACME_DNS01.md](docs/ACME_DNS01.md) — single site
+  and apex+wildcard (Cloudflare / file / webhook), staging→production.
+  Cross-links in README, SECURITY, INSTALL, CONFIG, OPERATIONS, IDEAS,
+  `full.example.toml`.
+
 ## [0.1.43] – 2026-11-22
 
 ### Added

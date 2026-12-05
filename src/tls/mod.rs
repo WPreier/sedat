@@ -14,11 +14,28 @@ use tracing::{info, warn};
 
 static INSTALL_CRYPTO: Once = Once::new();
 
-/// Install the process-wide rustls crypto provider (ring). Safe to call repeatedly.
+/// Install the process-wide rustls crypto provider (`aws-lc-rs`).
+///
+/// The aws-lc-rs default prefers hybrid post-quantum key exchange
+/// (`X25519MLKEM768`) with classical fallbacks. Safe to call repeatedly.
 pub fn ensure_crypto_provider() {
     INSTALL_CRYPTO.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
+}
+
+/// Whether the installed provider offers hybrid PQ key exchange (`X25519MLKEM768`).
+#[must_use]
+pub fn offers_hybrid_pq_kx() -> bool {
+    ensure_crypto_provider();
+    rustls::crypto::CryptoProvider::get_default()
+        .map(|p| {
+            p.kx_groups.iter().any(|g| {
+                let name = format!("{:?}", g.name());
+                name.contains("X25519MLKEM768") || name.contains("MLKEM768")
+            })
+        })
+        .unwrap_or(false)
 }
 
 use crate::config::SedatConfig;
@@ -294,5 +311,13 @@ mod tests {
         let (cert, key) = generate_self_signed("localhost").unwrap();
         let cfg = server_config_from_pem(&cert, &key).unwrap();
         assert!(!cfg.alpn_protocols.is_empty());
+    }
+
+    #[test]
+    fn aws_lc_rs_offers_hybrid_pq_kx() {
+        assert!(
+            offers_hybrid_pq_kx(),
+            "aws-lc-rs default provider must include X25519MLKEM768"
+        );
     }
 }

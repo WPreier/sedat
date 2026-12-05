@@ -37,6 +37,8 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 |-------|------|
 | **Installation** | [docs/INSTALL.md](docs/INSTALL.md) |
 | **Update / Rollback** | [docs/UPDATE.md](docs/UPDATE.md) |
+| **ACME DNS-01 (Site & Wildcard)** | [docs/ACME_DNS01.md](docs/ACME_DNS01.md) · [ausführlich](docs/ACME_DNS01_AUSFUEHRLICH.md) |
+| **Post-Quantum (PQC)** | [docs/PQC.md](docs/PQC.md) · [ausführlich](docs/PQC_AUSFUEHRLICH.md) |
 | Operations | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Config & Lifecycle | [docs/CONFIG.md](docs/CONFIG.md) |
 | Beispiel-TOML (vollständig) | [examples/config/full.example.toml](examples/config/full.example.toml) |
@@ -48,7 +50,8 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | Decisions (ADR) | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Ideas / Roadmaps | [docs/IDEAS.md](docs/IDEAS.md) · [docs/phases/](docs/phases/) |
 
-Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.
+Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.  
+Lokales Voll-Lab mit Seda + `ppc.at`: [examples/lab_ppc_at/](examples/lab_ppc_at/).
 
 ## CLI
 

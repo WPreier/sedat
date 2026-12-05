@@ -37,8 +37,10 @@ enabled = false
 directory = "staging"   # or "production" | "pebble" | URL
 email = "admin@example.com"
 domains = ["example.com"]
-dns_provider = "file"   # file | cloudflare | webhook
+# Apex + Wildcard: ["example.com", "*.example.com"] — see docs/ACME_DNS01.md
+dns_provider = "file"   # file (manual TXT first) | cloudflare | webhook
 dns_file = "./state/acme-dns-challenge.txt"
+dns_propagation_wait_secs = 0   # e.g. 180 with file provider for hand-entered TXT
 # cloudflare_api_token = ""          # or SEDAT_CLOUDFLARE_API_TOKEN
 # cloudflare_zone_id = ""            # optional; else zone name lookup
 # dns_webhook_url = "https://hooks.example/dns"  # required for webhook

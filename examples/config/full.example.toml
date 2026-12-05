@@ -46,11 +46,16 @@ enabled = false
 directory = "staging"   # staging | production | pebble | URL
 email = "admin@example.com"
 domains = ["example.com", "www.example.com"]
-# Provider: file | cloudflare | webhook
+# Apex + alle direkten Subdomains: ["example.com", "*.example.com"]
+# (Wildcard nur DNS-01; Apex zusätzlich — siehe docs/ACME_DNS01.md)
+# Provider zuerst manuell: file | optional cloudflare | webhook
 dns_provider = "file"
 dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
-# --- Alternativen (jeweils nur eine Provider-Variante aktiv nutzen) ---
+# Bei Hand-TXT: Wartezeit bevor die CA „ready“ erhält (0 = sofort)
+dns_propagation_wait_secs = 180
+# --- Optionale Automation (statt file) ---
 # dns_provider = "cloudflare"
+# dns_propagation_wait_secs = 0
 # cloudflare_api_token = ""          # besser: SEDAT_CLOUDFLARE_API_TOKEN
 # cloudflare_zone_id = ""            # optional; sonst Zone-Lookup per Name
 # dns_provider = "webhook"

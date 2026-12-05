@@ -1,0 +1,62 @@
+# SeDat lab edge for sedat-lab.ppc.at — manueller DNS (file), kein Cloudflare nötig
+schema_version = 1
+
+[server]
+listen = "0.0.0.0:8080"
+listen_tls = "0.0.0.0:443"
+http_redirect_listen = "0.0.0.0:80"
+state_dir = "/var/lib/sedat"
+admin_socket = "/run/sedat/admin.sock"
+metrics_listen = "127.0.0.1:9090"
+
+[tls]
+enabled = true
+
+[acme]
+enabled = true
+directory = "staging"
+email = "admin@ppc.at"
+domains = ["sedat-lab.ppc.at"]
+# Manuell: SeDat schreibt TXT-Zeilen in dns_file; du trägst sie am eigenen DNS ein.
+dns_provider = "file"
+dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
+# Zeitfenster, in dem du den TXT-Eintrag setzen und öffentlich prüfen kannst
+dns_propagation_wait_secs = 180
+ari = true
+renew_days_before = 30
+# Optional später: dns_provider = "cloudflare" + SEDAT_CLOUDFLARE_API_TOKEN
+
+[[routes.hosts]]
+host = "sedat-lab.ppc.at"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://172.28.0.10:9080"
+upstream_allowlist = ["172.28.0.10", "172.28.0.0/24"]
+
+[proxy_protocol]
+outbound = "v2"
+inbound_enabled = false
+inbound_allowlist = []
+
+[limits]
+max_connections = 512
+max_header_bytes = 16384
+max_headers = 100
+max_body_bytes = 1048576
+request_timeout_secs = 30
+idle_timeout_secs = 60
+rate_limit_per_ip = 100
+rate_limit_burst = 20
+
+[hardening]
+landlock = "off"
+seccomp = "off"
+
+[logging]
+level = "info"
+
+[embed]
+enabled = true
+
+[experimental]
+h3 = false

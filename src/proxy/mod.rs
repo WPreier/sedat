@@ -397,18 +397,22 @@ where
                 .get(hyper::header::HOST)
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            if !host_hdr.is_empty() && !host_hdr.eq_ignore_ascii_case(auth.as_str()) {
-                return Ok(deny_response(
-                    &state,
-                    &cfg,
-                    peer,
-                    rid_ref,
-                    "absolute_uri_host_mismatch",
-                    StatusCode::BAD_REQUEST,
-                    "<h1>400 Bad Request</h1><p>Absolute-URI / Host mismatch</p>",
-                    Some(host_hdr),
-                    Some(&path),
-                ));
+            if !host_hdr.is_empty() {
+                let hdr_host = hostname_only(host_hdr);
+                let auth_host = auth.host();
+                if !hdr_host.eq_ignore_ascii_case(auth_host) {
+                    return Ok(deny_response(
+                        &state,
+                        &cfg,
+                        peer,
+                        rid_ref,
+                        "absolute_uri_host_mismatch",
+                        StatusCode::BAD_REQUEST,
+                        "<h1>400 Bad Request</h1><p>Absolute-URI / Host mismatch</p>",
+                        Some(host_hdr),
+                        Some(&path),
+                    ));
+                }
             }
         }
     }
@@ -435,13 +439,8 @@ where
         ));
     }
 
-    let host = req
-        .headers()
-        .get(hyper::header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|h| h.split(':').next().unwrap_or(h).to_string())
-        .unwrap_or_default();
-
+    // HTTP/1.1: Host header. HTTP/2: often only :authority (uri.authority) — Chrome does this.
+    let host = request_hostname(&req);
     if host.is_empty() {
         return Ok(deny_response(
             &state,
@@ -553,6 +552,28 @@ where
             ))
         }
     }
+}
+
+/// Hostname without port (`example.com:8443` → `example.com`). Not for IPv6 literals.
+fn hostname_only(hostport: &str) -> &str {
+    hostport.split(':').next().unwrap_or(hostport)
+}
+
+/// Effective request host for routing: `Host` header, else HTTP/2 `:authority`.
+fn request_hostname<B>(req: &Request<B>) -> String {
+    if let Some(h) = req
+        .headers()
+        .get(hyper::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        return hostname_only(h).to_string();
+    }
+    req.uri()
+        .authority()
+        .map(|a| a.host().to_string())
+        .unwrap_or_default()
 }
 
 fn path_has_traversal(path: &str) -> bool {
@@ -671,5 +692,37 @@ mod smuggling_tests {
     fn allows_cl_only() {
         let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n";
         assert!(!raw_http_headers_smuggling(raw));
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::{hostname_only, request_hostname};
+    use hyper::Request;
+
+    #[test]
+    fn hostname_only_strips_port() {
+        assert_eq!(hostname_only("sedat-lab.ppc.at:8443"), "sedat-lab.ppc.at");
+        assert_eq!(hostname_only("sedat-lab.ppc.at"), "sedat-lab.ppc.at");
+    }
+
+    #[test]
+    fn request_hostname_from_host_header() {
+        let req = Request::builder()
+            .uri("/hello/")
+            .header("host", "sedat-lab.ppc.at:8443")
+            .body(())
+            .unwrap();
+        assert_eq!(request_hostname(&req), "sedat-lab.ppc.at");
+    }
+
+    #[test]
+    fn request_hostname_from_http2_authority() {
+        let req = Request::builder()
+            .uri("https://sedat-lab.ppc.at:8443/hello/")
+            .body(())
+            .unwrap();
+        assert!(req.headers().get("host").is_none());
+        assert_eq!(request_hostname(&req), "sedat-lab.ppc.at");
     }
 }
