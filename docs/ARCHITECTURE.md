@@ -33,7 +33,7 @@ Seda / upstream (localhost or private network only)
 |--------|----------------|
 | `config` | TOML parse, validate, active copy, reload, schema version |
 | `proxy` | Routing, forwarding, 404 embed, header hygiene |
-| `tls` | rustls acceptor, SNI, cert hot-swap |
+| `tls` | rustls + **aws-lc-rs** acceptor, SNI, cert hot-swap, hybrid PQ KEX |
 | `acme` | DNS-01 via `instant-acme`, account persist, renewal |
 | `limits` | Connection / header / body / rate / Slowloris caps |
 | `hardening` | Privilege drop, capabilities hints |
@@ -45,7 +45,7 @@ Seda / upstream (localhost or private network only)
 
 - **Runtime:** tokio
 - **HTTP:** hyper 1.x + h2
-- **TLS:** rustls (TLS 1.2 + 1.3 only)
+- **TLS:** rustls + **aws-lc-rs** (TLS 1.2 + 1.3; hybrid KEX `X25519MLKEM768`)
 - **ACME:** instant-acme (DNS-01)
 - **HTTP/3:** quinn + h3 behind `experimental.h3` / feature `http3`
 

@@ -5,6 +5,20 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.46] – 2026-12-05
+
+### Changed
+
+- **PQC hybrid KEX:** switch rustls / hyper-rustls / instant-acme / rcgen from
+  `ring` to **`aws-lc-rs`** so TLS 1.3 offers `X25519MLKEM768` by default
+  (classical leaf certs unchanged). ADR-011; selftest `tls_pq_kx`; cmake in
+  Dockerfile + CI. Docs: [PQC.md](docs/PQC.md), ARCHITECTURE, SECURITY.
+
+### Added
+
+- **Lab** [examples/lab_ppc_at/](examples/lab_ppc_at/): Docker Compose SeDat+Seda
+  Hello-Site for `sedat-lab.ppc.at` (DNS-01 Staging, PROXY v2, admin/user scripts).
+
 ## [0.1.45] – 2026-12-05
 
 ### Fixed

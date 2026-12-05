@@ -9,9 +9,21 @@
 
 ## ADR-002: TLS = rustls, 1.2 + 1.3 only
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by ADR-011)
 - **Decision:** rustls with TLS 1.2/1.3 (prefer 1.3). No OpenSSL hard dependency.
 - **Avoid:** TLS 1.0/1.1, SSLv2/3.
+
+## ADR-011: Crypto provider = aws-lc-rs (hybrid PQ KEX)
+
+- **Status:** Accepted (v0.1.46)
+- **Context:** Industry default for TLS 1.3 hybrid KEX is `X25519MLKEM768`
+  (harvest-now-decrypt-later mitigation). rustls exposes this via **aws-lc-rs**,
+  not `ring`. Leaf certificates remain classical (ECDSA/RSA) until LE PQ-auth.
+- **Decision:** Process-wide `rustls::crypto::aws_lc_rs::default_provider()`;
+  Cargo features on rustls / hyper-rustls / instant-acme / rcgen use `aws-lc-rs`.
+  Build requires **cmake**. Selftest check `tls_pq_kx` asserts hybrid group.
+- **Avoid:** Staying on `ring` without PQ; waiting for LE PQ *certificates*
+  before enabling PQ *key exchange*.
 
 ## ADR-003: Certificates via ACME DNS-01 (instant-acme)
 

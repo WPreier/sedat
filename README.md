@@ -50,7 +50,8 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | Decisions (ADR) | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Ideas / Roadmaps | [docs/IDEAS.md](docs/IDEAS.md) · [docs/phases/](docs/phases/) |
 
-Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.
+Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.  
+Lokales Voll-Lab mit Seda + `ppc.at`: [examples/lab_ppc_at/](examples/lab_ppc_at/).
 
 ## CLI
 

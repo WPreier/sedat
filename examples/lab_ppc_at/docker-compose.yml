@@ -1,0 +1,62 @@
+# Full local lab: SeDat (edge) + Seda (hello site) for sedat-lab.ppc.at
+#
+# Prerequisites: see README.md (DNS A/AAAA, Cloudflare token, ports 80/443).
+#
+#   cp .env.example .env   # set SEDAT_CLOUDFLARE_API_TOKEN
+#   docker compose up --build -d
+
+name: sedat-lab-ppc
+
+services:
+  seda:
+    build:
+      context: .
+      dockerfile: Dockerfile.seda
+    volumes:
+      - ./config/seda.toml:/etc/seda/seda.toml:ro
+      - ./site/hello:/srv/hello:ro
+      - seda-state:/var/lib/seda
+    command: ["--config", "/etc/seda/seda.toml"]
+    expose:
+      - "9080"
+    networks:
+      - lab
+    restart: unless-stopped
+    user: "0:0"
+
+  sedat:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SEDAT_CLOUDFLARE_API_TOKEN: ${SEDAT_CLOUDFLARE_API_TOKEN:-}
+    volumes:
+      - ./config/sedat.toml:/app/config.toml:ro
+      - sedat-state:/var/lib/sedat
+      - sedat-run:/run/sedat
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080"
+    # Image ENTRYPOINT is sedat; CMD overridden for lab paths
+    command: ["--config", "/app/config.toml"]
+    user: "0:0"
+    depends_on:
+      - seda
+    networks:
+      - lab
+    restart: unless-stopped
+    cap_add:
+      - NET_BIND_SERVICE
+
+networks:
+  lab:
+    driver: bridge
+
+volumes:
+  seda-state:
+  sedat-state:
+  sedat-run:

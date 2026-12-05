@@ -1,0 +1,18 @@
+# Build Seda from vendored GitHub clone (lab only)
+FROM rust:latest AS builder
+WORKDIR /src
+COPY vendor/seda/ ./
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -u 10002 -d /var/lib/seda seda \
+    && mkdir -p /var/lib/seda /run/seda /srv/hello \
+    && chown -R seda:seda /var/lib/seda /run/seda
+COPY --from=builder /src/target/release/seda /usr/local/bin/seda
+USER seda
+EXPOSE 9080
+ENTRYPOINT ["seda"]
+CMD ["--config", "/etc/seda/seda.toml"]

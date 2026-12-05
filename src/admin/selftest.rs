@@ -316,6 +316,18 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
     checks.push(check_allowlists(&cfg));
     checks.extend(probe_upstreams(&cfg));
 
+    // PQC: aws-lc-rs default provider must offer hybrid X25519MLKEM768.
+    let pq = crate::tls::offers_hybrid_pq_kx();
+    checks.push(check(
+        "tls_pq_kx",
+        pq,
+        if pq {
+            "X25519MLKEM768 offered (aws-lc-rs)".to_string()
+        } else {
+            "hybrid PQ KEX missing — expected aws-lc-rs provider".to_string()
+        },
+    ));
+
     let restart_keys = restart_required_keys(&state.boot, &cfg);
     checks.push(check(
         "restart_required",
@@ -644,6 +656,7 @@ mod tests {
         assert!(reply.contains("PASS allowlists"));
         assert!(reply.contains("PASS hardening_landlock"));
         assert!(reply.contains("PASS hardening_seccomp"));
+        assert!(reply.contains("PASS tls_pq_kx"));
         assert!(reply.contains("PASS restart_required"));
         assert!(reply.contains("PASS upstream_tcp"));
         assert!(reply.contains("PASS upstream_tls_alpn"));

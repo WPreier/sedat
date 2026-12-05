@@ -1,0 +1,37 @@
+# Seda lab backend for sedat-lab.ppc.at (schema 2)
+schema_version = 2
+
+[server]
+state_dir = "/var/lib/seda"
+admin_socket = "/run/seda/admin.sock"
+
+[trust]
+# Docker bridge + loopback — SeDat container peers
+allowed_peers = ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+
+[proxy]
+protocol = "v2"
+require_proxy = true
+
+[embedded_docs]
+enabled = true
+sedat_path = "/sedat"
+seda_path = "/seda"
+
+[sites.site1]
+listen = "0.0.0.0:9080"
+
+[[sites.site1.roots]]
+path = "/hello"
+root = "/srv/hello"
+
+[limits]
+max_connections = 256
+max_header_bytes = 16384
+max_headers = 100
+request_timeout_secs = 30
+idle_timeout_secs = 60
+max_content_bytes = 8388608
+
+[logging]
+level = "info"

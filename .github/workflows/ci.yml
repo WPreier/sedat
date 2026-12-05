@@ -20,6 +20,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install cmake (aws-lc-rs / PQC)
+        run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -52,6 +54,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install cmake (aws-lc-rs / PQC)
+        run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Start Pebble
         run: |
           set -euo pipefail

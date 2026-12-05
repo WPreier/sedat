@@ -26,7 +26,7 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 
 | Item | Notes | Suggested |
 |------|-------|-----------|
-| **PQC hybrid KEX** (`X25519MLKEM768`) | rustls noch `ring`; Plan: `aws-lc-rs`, LE PQ-Zerts später | Docs **done** [PQC.md](PQC.md); Code offen |
+| **PQC hybrid KEX** (`X25519MLKEM768`) | rustls **aws-lc-rs** seit v0.1.46; LE PQ-Zerts später | **done** [PQC.md](PQC.md) · ADR-011 |
 | **DNS-01 Site & Wildcard guides** | Staging→Prod, Cloudflare/file/webhook | **done** [ACME_DNS01.md](ACME_DNS01.md) · [ausführlich](ACME_DNS01_AUSFUEHRLICH.md) |
 | **DNS-01 apex+wildcard / cleanup bugs** | Falscher Wildcard-FQDN, TXT-Replace, fremdes Cleanup, Bootstrap-TXT | **done** v0.1.45 |
 

@@ -8,7 +8,7 @@ Ausführliche Lesefassung: **[PQC_AUSFUEHRLICH.md](PQC_AUSFUEHRLICH.md)**.
 
 | Ebene | Stand der Technik (empfohlen) | SeDat heute | Aktion |
 |-------|-------------------------------|-------------|--------|
-| **TLS Key Exchange** (Schutz vor *harvest-now-decrypt-later*) | Hybrid **`X25519MLKEM768`** zuerst, Fallback `X25519` / klassische Gruppen; **TLS 1.3** | rustls mit Crypto-Provider **`ring`** → **kein** ML-KEM | Auf **`aws-lc-rs`** umstellen und PQ bevorzugt anbieten |
+| **TLS Key Exchange** (Schutz vor *harvest-now-decrypt-later*) | Hybrid **`X25519MLKEM768`** zuerst, Fallback `X25519` / klassische Gruppen; **TLS 1.3** | rustls + **`aws-lc-rs`** (seit v0.1.46) | **erledigt** — Selftest `tls_pq_kx` |
 | **Zertifikats-Authentisierung** (Server-Identität) | Noch klassisch (ECDSA P-256 / RSA); LE plant PQ-Zerts | ACME DNS-01, klassische Leaf-Zerts | **Nichts eilig**; LE-PQ-Issuance abwarten |
 | **Let’s Encrypt Algorithmen „jetzt“** | Weiterhin klassische Leaf-Zerts; PQ betrifft vor allem **Key Exchange** am Edge | Staging/Production ACME unverändert nutzbar | DNS-01 + Staging → Production wie gehabt |
 
@@ -42,34 +42,26 @@ Für SeDat heißt das:
 
 ## SeDat Ist-Zustand (Code)
 
-Aus [`Cargo.toml`](../Cargo.toml):
+Seit **v0.1.46** ([`Cargo.toml`](../Cargo.toml), ADR-011):
 
-- `rustls` mit Feature **`ring`** (kein PQ-KEM).
-- `instant-acme` / `hyper-rustls` ebenfalls **`ring`**.
-- Optional HTTP/3 (`quinn`) hängt ebenfalls an rustls – PQ dort erst sinnvoll, wenn derselbe Provider-Pfad konsistent ist.
+- `rustls` / `hyper-rustls` / `instant-acme` / `rcgen` mit **`aws-lc-rs`**.
+- `ensure_crypto_provider()` installiert `aws_lc_rs::default_provider()` (Hybrid-KEX inkl. Fallbacks).
+- Selftest-Check **`tls_pq_kx`**; Unit-Test `aws_lc_rs_offers_hybrid_pq_kx`.
+- Build braucht **cmake** (Dockerfile + CI).
 
-Konsequenz: Ein Client, der `X25519MLKEM768` anbietet, fällt bei SeDat auf eine **klassische** Gruppe zurück (sofern der Client das anbietet) – es gibt **kein** hybrides PQ-Handshake am SeDat-Edge.
+### Verify (OpenSSL 3.5+)
 
-## Was zu tun ist (Implementierungsplan)
+```bash
+openssl s_client -connect example.com:443 -servername example.com \
+  -groups X25519MLKEM768:X25519 </dev/null 2>/dev/null | grep -i group
+# Erwartung: Negotiated TLS1.3 group: X25519MLKEM768
+```
 
-### Phase A – PQ Key Exchange (empfohlen als Nächstes)
+## Was noch offen ist
 
-1. **Crypto-Provider auf `aws-lc-rs` umstellen** (rustls-Empfehlung für Feature-Vollständigkeit inkl. PQ):
-   - `rustls`: Features von `ring` → `aws-lc-rs` (bzw. default aws-lc-rs-Pfad).
-   - `tokio-rustls` / `hyper-rustls` / `instant-acme` Features analog anpassen.
-   - Explizit `CryptoProvider::install_default()` bzw. ServerConfig mit aws-lc-rs-Provider bauen (rustls ≥0.23 erfordert klare Provider-Wahl).
-2. **Default-Gruppenreihenfolge:** `X25519MLKEM768` zuerst (aws-lc-rs-Default), klassische Fallbacks behalten.
-3. **Build-/CI-Matrix:**
-   - Linux x86_64/aarch64 (aws-lc-rs hat Platform-Constraints) in CI grün halten.
-   - Dokumentieren, wo aws-lc-rs schwer zu bauen ist (seltenere Targets) und ob ein Feature-Flag `pqc` / `aws-lc-rs` vs. `ring`-Fallback nötig ist.
-4. **Verify:**
-   ```bash
-   # Client mit OpenSSL 3.5+
-   openssl s_client -connect example.com:443 -servername example.com \
-     -groups X25519MLKEM768:X25519 </dev/null 2>/dev/null | grep -i group
-   # Erwartung nach Umstellung: Negotiated TLS1.3 group: X25519MLKEM768
-   ```
-5. **Docs/SECURITY:** TLS-Policy um PQ-Key-Exchange ergänzen; Threat-Model „HNDL“ abhaken.
+### Phase A – PQ Key Exchange
+
+**Erledigt** in v0.1.46.
 
 ### Phase B – Let’s Encrypt PQ-Zertifikate (später, beobachten)
 

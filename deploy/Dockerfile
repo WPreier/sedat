@@ -1,5 +1,9 @@
 # Multi-stage SeDat build (Linux primary)
 FROM rust:latest AS builder
+# aws-lc-rs (PQ KEX) needs cmake at build time
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 RUN cargo test

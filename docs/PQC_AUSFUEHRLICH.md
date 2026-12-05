@@ -6,7 +6,7 @@
 
 SeDat kann den **Schlüsselaustausch für TLS 1.3** auf die Hybridgruppe **`X25519MLKEM768`** erweitern und dabei vorhandene RSA- oder ECDSA-Zertifikate weiterverwenden. Der praktische Nutzen ist, aufgezeichneten HTTPS-Verkehr besser gegen spätere Entschlüsselung durch Quantencomputer abzusichern. Dafür muss die Hybridgruppe bei der jeweiligen Verbindung tatsächlich ausgehandelt werden.
 
-Der geprüfte SeDat-Quellstand verwendet regulär den rustls-Provider `ring`. Für den hybriden Schlüsselaustausch empfiehlt die Projektdoku den Wechsel zu `aws-lc-rs` und einen Handshake-Test. Die Umstellung auf postquantenfähige **Server-Authentisierung** kommt separat, sobald Zertifizierungsstelle, ACME-Client und Clients die geeigneten Verfahren unterstützen. [SeDat-TLS-Initialisierung](../src/tls/mod.rs) · [rustls – Schlüsselaustauschgruppen](https://docs.rs/rustls/latest/rustls/crypto/aws_lc_rs/static.DEFAULT_KX_GROUPS.html)
+Seit **v0.1.46** verwendet SeDat den rustls-Provider **`aws-lc-rs`** und bietet hybriden Schlüsselaustausch (`X25519MLKEM768`) an. Selftest-Check `tls_pq_kx` bestätigt das. Die Umstellung auf postquantenfähige **Server-Authentisierung** kommt separat, sobald Zertifizierungsstelle, ACME-Client und Clients die geeigneten Verfahren unterstützen. [SeDat-TLS-Initialisierung](../src/tls/mod.rs) · [rustls – Schlüsselaustauschgruppen](https://docs.rs/rustls/latest/rustls/crypto/aws_lc_rs/static.DEFAULT_KX_GROUPS.html)
 
 ## Drei Aufgaben einer HTTPS-Verbindung
 

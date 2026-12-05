@@ -1,0 +1,59 @@
+# SeDat lab edge for sedat-lab.ppc.at
+# Secrets: SEDAT_CLOUDFLARE_API_TOKEN via EnvironmentFile / compose .env
+schema_version = 1
+
+[server]
+listen = "0.0.0.0:8080"
+listen_tls = "0.0.0.0:443"
+http_redirect_listen = "0.0.0.0:80"
+state_dir = "/var/lib/sedat"
+admin_socket = "/run/sedat/admin.sock"
+metrics_listen = "127.0.0.1:9090"
+
+[tls]
+enabled = true
+
+[acme]
+enabled = true
+directory = "staging"
+email = "admin@ppc.at"
+domains = ["sedat-lab.ppc.at"]
+dns_provider = "cloudflare"
+# Prefer env SEDAT_CLOUDFLARE_API_TOKEN
+ari = true
+renew_days_before = 30
+
+[[routes.hosts]]
+host = "sedat-lab.ppc.at"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://seda:9080"
+upstream_allowlist = ["seda", "172.16.0.0/12", "10.0.0.0/8"]
+
+[proxy_protocol]
+outbound = "v2"
+inbound_enabled = false
+inbound_allowlist = []
+
+[limits]
+max_connections = 512
+max_header_bytes = 16384
+max_headers = 100
+max_body_bytes = 1048576
+request_timeout_secs = 30
+idle_timeout_secs = 60
+rate_limit_per_ip = 100
+rate_limit_burst = 20
+
+[hardening]
+landlock = "off"
+seccomp = "off"
+
+[logging]
+level = "info"
+
+[embed]
+enabled = true
+
+[experimental]
+h3 = false
