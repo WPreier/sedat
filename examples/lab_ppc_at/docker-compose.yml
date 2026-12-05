@@ -1,9 +1,7 @@
-# Full local lab: SeDat (edge) + Seda (hello site) for sedat-lab.ppc.at
+# Lab: SeDat + Seda für sedat-lab.ppc.at — DNS-01 manuell (file), siehe README.md
 #
-# Prerequisites: see README.md (DNS A/AAAA, Cloudflare token, ports 80/443).
-#
-#   cp .env.example .env   # set SEDAT_CLOUDFLARE_API_TOKEN
 #   docker compose up --build -d
+#   Get-Content .\state\acme-dns-challenge.txt -Wait
 
 name: sedat-lab-ppc
 
@@ -28,20 +26,14 @@ services:
     build:
       context: ../..
       dockerfile: deploy/Dockerfile
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      SEDAT_CLOUDFLARE_API_TOKEN: ${SEDAT_CLOUDFLARE_API_TOKEN:-}
     volumes:
       - ./config/sedat.toml:/app/config.toml:ro
-      - sedat-state:/var/lib/sedat
+      - ./state:/var/lib/sedat
       - sedat-run:/run/sedat
     ports:
       - "80:80"
       - "443:443"
       - "8080:8080"
-    # Image ENTRYPOINT is sedat; CMD overridden for lab paths
     command: ["--config", "/app/config.toml"]
     user: "0:0"
     depends_on:
@@ -58,5 +50,4 @@ networks:
 
 volumes:
   seda-state:
-  sedat-state:
   sedat-run:

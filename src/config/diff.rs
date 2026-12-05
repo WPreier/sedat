@@ -161,6 +161,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
     );
     push(
         &mut out,
+        "acme.dns_propagation_wait_secs",
+        &old.acme.dns_propagation_wait_secs.to_string(),
+        &new.acme.dns_propagation_wait_secs.to_string(),
+    );
+    push(
+        &mut out,
         "acme.dns_webhook_url",
         &old.acme.dns_webhook_url,
         &new.acme.dns_webhook_url,

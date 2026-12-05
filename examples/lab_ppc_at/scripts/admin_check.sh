@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
-# Role A – Admin: validate stack from the host after compose is up.
+# Role A – Admin checks (manual DNS lab)
 set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${LAB_HOST:-sedat-lab.ppc.at}"
+cd "$ROOT"
 
 echo "== compose =="
-docker compose -f "$(dirname "$0")/../docker-compose.yml" ps
+docker compose ps
 
-echo "== seda direct (inside network) =="
-docker compose -f "$(dirname "$0")/../docker-compose.yml" exec -T seda \
-  sh -c 'command -v wget >/dev/null && wget -qO- http://127.0.0.1:9080/hello/ || true' || true
+echo "== challenge file =="
+if [[ -f state/acme-dns-challenge.txt ]]; then
+  cat state/acme-dns-challenge.txt
+else
+  echo "(noch keine Challenge-Datei — Stack gestartet? logs -f sedat)"
+fi
 
-echo "== sedat logs (ACME) =="
-docker compose -f "$(dirname "$0")/../docker-compose.yml" logs --tail=80 sedat
+echo "== public TXT (8.8.8.8) =="
+dig +short TXT "_acme-challenge.${HOST}" @8.8.8.8 || true
 
-echo "== openssl leaf =="
-echo | openssl s_client -connect "${HOST}:443" -servername "$HOST" 2>/dev/null \
-  | openssl x509 -noout -subject -issuer -dates -ext subjectAltName || true
+echo "== sedat logs =="
+docker compose logs --tail=60 sedat
 
-echo "== selftest via docker exec =="
-docker compose -f "$(dirname "$0")/../docker-compose.yml" exec -T sedat \
-  sh -c 'printf "selftest\n" | socat - UNIX-CONNECT:/run/sedat/admin.sock' || \
-docker compose -f "$(dirname "$0")/../docker-compose.yml" logs --tail=40 sedat
+echo "== local TLS (Hosts→127.0.0.1 empfohlen) =="
+echo | openssl s_client -connect "127.0.0.1:443" -servername "$HOST" 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -dates 2>/dev/null || true

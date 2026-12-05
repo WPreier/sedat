@@ -5,6 +5,19 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.47] – 2026-12-05
+
+### Added
+
+- **`acme.dns_propagation_wait_secs`:** after presenting all DNS-01 TXT values,
+  wait before `set_ready` (manual/`file` provider). Longer order poll when set.
+
+### Changed
+
+- **Docs / lab:** manual DNS (`file`) first; Cloudflare optional. Lab
+  [examples/lab_ppc_at/](examples/lab_ppc_at/) uses file + 180s wait; guide
+  covers no-public-IP testing via hosts file.
+
 ## [0.1.46] – 2026-12-05
 
 ### Changed

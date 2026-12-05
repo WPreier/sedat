@@ -227,6 +227,12 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                 "acme.renew_days_before must be 1..=90",
             ));
         }
+        if cfg.acme.dns_propagation_wait_secs > 3600 {
+            return Err(err(
+                find_line(source, "dns_propagation_wait_secs").max(find_line(source, "[acme]")),
+                "acme.dns_propagation_wait_secs must be 0..=3600",
+            ));
+        }
         match cfg.acme.dns_provider.as_str() {
             "file" | "cloudflare" | "webhook" => {}
             other => {

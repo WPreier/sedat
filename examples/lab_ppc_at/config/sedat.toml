@@ -1,5 +1,4 @@
-# SeDat lab edge for sedat-lab.ppc.at
-# Secrets: SEDAT_CLOUDFLARE_API_TOKEN via EnvironmentFile / compose .env
+# SeDat lab edge for sedat-lab.ppc.at — manueller DNS (file), kein Cloudflare nötig
 schema_version = 1
 
 [server]
@@ -18,10 +17,14 @@ enabled = true
 directory = "staging"
 email = "admin@ppc.at"
 domains = ["sedat-lab.ppc.at"]
-dns_provider = "cloudflare"
-# Prefer env SEDAT_CLOUDFLARE_API_TOKEN
+# Manuell: SeDat schreibt TXT-Zeilen in dns_file; du trägst sie am eigenen DNS ein.
+dns_provider = "file"
+dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
+# Zeitfenster, in dem du den TXT-Eintrag setzen und öffentlich prüfen kannst
+dns_propagation_wait_secs = 180
 ari = true
 renew_days_before = 30
+# Optional später: dns_provider = "cloudflare" + SEDAT_CLOUDFLARE_API_TOKEN
 
 [[routes.hosts]]
 host = "sedat-lab.ppc.at"

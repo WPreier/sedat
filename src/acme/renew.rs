@@ -306,26 +306,55 @@ async fn issue_certificate(
         .await
         .map_err(|e| format!("ACME new_order: {e}"))?;
 
-    let mut authorizations = order.authorizations();
-    while let Some(result) = authorizations.next().await {
-        let mut authz = result.map_err(|e| format!("ACME authorizations: {e}"))?;
-        let domain = authz.identifier().to_string();
-        let mut challenge = authz
-            .challenge(ChallengeType::Dns01)
-            .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
-        let dns_value = challenge.key_authorization().dns_value();
-        dns.present(&domain, &dns_value)
-            .await
-            .map_err(|e| format!("dns present: {e}"))?;
-        challenge
-            .set_ready()
-            .await
-            .map_err(|e| format!("set_challenge_ready: {e}"))?;
+    // Pass 1: publish all TXT records (needed before any set_ready for apex+wildcard).
+    {
+        let mut authorizations = order.authorizations();
+        while let Some(result) = authorizations.next().await {
+            let mut authz = result.map_err(|e| format!("ACME authorizations: {e}"))?;
+            let domain = authz.identifier().to_string();
+            let challenge = authz
+                .challenge(ChallengeType::Dns01)
+                .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
+            let dns_value = challenge.key_authorization().dns_value();
+            dns.present(&domain, &dns_value)
+                .await
+                .map_err(|e| format!("dns present: {e}"))?;
+            info!(%domain, "DNS-01 TXT presented");
+        }
     }
 
-    // Poll until ready (Pebble with ALWAYS_VALID is fast).
+    if cfg.dns_propagation_wait_secs > 0 {
+        info!(
+            secs = cfg.dns_propagation_wait_secs,
+            "waiting for DNS propagation (set TXT records now if using file provider)"
+        );
+        tokio::time::sleep(Duration::from_secs(cfg.dns_propagation_wait_secs)).await;
+    }
+
+    // Pass 2: mark challenges ready after optional manual DNS wait.
+    {
+        let mut authorizations = order.authorizations();
+        while let Some(result) = authorizations.next().await {
+            let mut authz = result.map_err(|e| format!("ACME authorizations (ready): {e}"))?;
+            let domain = authz.identifier().to_string();
+            let mut challenge = authz
+                .challenge(ChallengeType::Dns01)
+                .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
+            challenge
+                .set_ready()
+                .await
+                .map_err(|e| format!("set_challenge_ready ({domain}): {e}"))?;
+        }
+    }
+
+    // Poll until ready (longer window when operators needed time for manual DNS).
+    let poll_rounds: u32 = if cfg.dns_propagation_wait_secs > 0 {
+        120
+    } else {
+        40
+    };
     let mut delay = Duration::from_millis(250);
-    for _ in 0..40 {
+    for _ in 0..poll_rounds {
         tokio::time::sleep(delay).await;
         let state = order
             .refresh()

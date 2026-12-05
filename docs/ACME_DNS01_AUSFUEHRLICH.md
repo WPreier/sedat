@@ -55,7 +55,16 @@ printf 'Sicherung: %s\n' "$backup"
 
 Der dauerhaft gespeicherte ACME-Zustand kann Kontodaten und Schlüssel enthalten. Belasse ihn bei einem Provider- oder Umgebungswechsel, bis du Speicherlayout und Wiederherstellung deiner SeDat-Version kennst.
 
-## 3. Cloudflare für die automatische TXT-Pflege einrichten
+## 3. DNS-01: zuerst manuell (`file`), optional Cloudflare
+
+**Empfohlen für eigenes DNS / Lab:** Provider `file`, TXT von Hand,  
+`dns_propagation_wait_secs` großzügig (z. B. 180). Kurzfassung und Lab:  
+[ACME_DNS01.md](ACME_DNS01.md) · [examples/lab_ppc_at/README.md](../examples/lab_ppc_at/README.md).
+
+Ohne öffentliche IP: Zertifikat trotzdem möglich (nur TXT öffentlich); die Website
+von außen nicht – lokal über Hosts/`127.0.0.1` testen.
+
+### 3.0 Optional: Cloudflare für automatische TXT-Pflege
 
 ### 3.1 Token erstellen und dem Dienst übergeben
 

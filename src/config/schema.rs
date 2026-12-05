@@ -183,6 +183,11 @@ pub struct AcmeConfig {
     /// Days before cert `notAfter` to renew when ARI is off or unsupported (default 30).
     #[serde(default = "default_renew_days_before")]
     pub renew_days_before: u64,
+    /// Seconds to wait after publishing all DNS-01 TXT values before telling the CA
+    /// the challenges are ready. Use with `dns_provider = "file"` so you can create
+    /// records by hand (0 = no wait; typical manual lab: 120–300).
+    #[serde(default)]
+    pub dns_propagation_wait_secs: u64,
 }
 
 fn default_acme_dir() -> String {
@@ -216,6 +221,7 @@ impl Default for AcmeConfig {
             dns_webhook_bearer: None,
             ari: default_acme_ari(),
             renew_days_before: default_renew_days_before(),
+            dns_propagation_wait_secs: 0,
         }
     }
 }

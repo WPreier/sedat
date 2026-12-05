@@ -2,10 +2,12 @@
 
 Anleitung für **eine Website (feste Hostnamen)** und für eine **komplette Domain inkl. Wildcard**. Primär Linux; Secrets nie in Git.
 
-Ausführliche Betriebsanleitung (Staging→Production, Checks, Troubleshooting):
-**[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md)**.
+**Reihenfolge in dieser Doku:** zuerst **manuell am eigenen DNS** (`file`), danach optional Cloudflare/Webhook.
 
-Voraussetzungen: SeDat installiert ([INSTALL.md](INSTALL.md)), Port **443/tcp** (und optional **80/tcp** nur für HTTPS-Redirect) erreichbar. DNS-01 braucht **kein** HTTP-01 und **kein** Port 80 für die Challenge.
+Ausführliche Betriebsanleitung: **[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md)**.  
+Lokales Lab mit Hand-TXT: **[examples/lab_ppc_at/](../examples/lab_ppc_at/)**.
+
+Voraussetzungen: SeDat installiert ([INSTALL.md](INSTALL.md)). DNS-01 braucht **kein** HTTP-01 und **kein** Port 80 für die Challenge. Port **443** brauchst du nur, wenn Clients die Website erreichen sollen – nicht für die Ausstellung selbst.
 
 ## Welche Variante brauche ich?
 
@@ -21,211 +23,142 @@ Hinweise:
 - `*.example.com` deckt **nicht** `a.b.example.com` ab (nur ein Label).
 - Wildcard geht bei Let’s Encrypt **nur** mit DNS-01 (nicht HTTP-01).
 
-## Schnellster automatisierter Weg: Cloudflare
+## Ohne öffentliche IP?
 
-Wenn die Zone bei Cloudflare liegt (oder NS dorthin zeigen), ist das der schnellste Pfad in SeDat (`dns_provider = "cloudflare"`).
+| | |
+|--|--|
+| Zertifikat (DNS-01) | **Ja** – Let’s Encrypt prüft nur den öffentlichen **TXT**. Dein Host muss nicht aus dem Internet erreichbar sein. |
+| Website von außen | **Nein** ohne öffentliche Adresse oder Tunnel. |
+| Website lokal / LAN | **Ja** (Hosts-Datei oder interner DNS → private IP). |
 
-### 1. API-Token (Least Privilege)
+---
 
-1. Cloudflare Dashboard → **My Profile** → **API Tokens** → **Create Token**.
-2. Vorlage „Edit zone DNS“ oder Custom:
-   - Zone → DNS → **Edit**
-   - Zone → Zone → **Read**
-   - Zone Resources → nur die betreffende Zone
-3. Token einmalig kopieren; auf dem Server nur als Datei/Env ablegen:
+## 1. Empfohlener Einstieg: manueller DNS (`file`)
 
-```bash
-sudo install -d -m 0750 -o sedat -g sedat /var/lib/sedat
-printf '%s\n' 'CF_TOKEN_HIER' | sudo tee /var/lib/sedat/cloudflare.token >/dev/null
-sudo chmod 0600 /var/lib/sedat/cloudflare.token
-sudo chown sedat:sedat /var/lib/sedat/cloudflare.token
-```
-
-Besser Env in der systemd-Unit / Drop-in:
-
-```ini
-[Service]
-Environment=SEDAT_CLOUDFLARE_API_TOKEN=...
-```
-
-### 2a. Nur eine Website (Beispiel `www.example.com`)
-
-`/etc/sedat/sedat.toml` (Auszug):
-
-```toml
-schema_version = 1
-
-[server]
-listen = "0.0.0.0:80"
-listen_tls = "0.0.0.0:443"
-http_redirect_listen = "0.0.0.0:80"
-user = "sedat"
-group = "sedat"
-state_dir = "/var/lib/sedat"
-admin_socket = "/run/sedat/admin.sock"
-
-[tls]
-enabled = true
-
-[acme]
-enabled = true
-directory = "staging"          # ZUERST staging!
-email = "admin@example.com"
-domains = ["www.example.com"]
-dns_provider = "cloudflare"
-# Token lieber per Env SEDAT_CLOUDFLARE_API_TOKEN
-# cloudflare_zone_id = ""      # optional; sonst Lookup über Domain-Labels
-ari = true
-renew_days_before = 30
-
-[[routes.hosts]]
-host = "www.example.com"
-[[routes.hosts.paths]]
-prefix = "/"
-upstream = "http://127.0.0.1:9080"
-```
-
-Validieren und starten:
-
-```bash
-sudo -u sedat sedat --config /etc/sedat/sedat.toml --validate
-# ACME enable-from-cold → Prozess-Restart (Reload reicht nicht)
-sudo systemctl restart sedat
-```
-
-DNS muss `www` auf den SeDat-Host zeigen (A/AAAA). TXT setzt SeDat über die API.
-
-### 2b. Komplette Domain inkl. Wildcard
+Kein API-Token. SeDat schreibt die Challenge in eine Datei; du trägst den TXT am eigenen DNS-Server ein.
 
 ```toml
 [acme]
 enabled = true
-directory = "staging"
-email = "admin@example.com"
-domains = ["example.com", "*.example.com"]
-dns_provider = "cloudflare"
-ari = true
-renew_days_before = 30
-```
-
-Routing: Apex und Catch-all für einen Label-Unterhost – je nach Setup eigene `[[routes.hosts]]` oder ein gemeinsames Upstream. Mindestens:
-
-```toml
-[[routes.hosts]]
-host = "example.com"
-[[routes.hosts.paths]]
-prefix = "/"
-upstream = "http://127.0.0.1:9080"
-
-# Beispiel: ein konkreter Subhost (andere über *.example.com nur im Zert, Routing separat)
-[[routes.hosts]]
-host = "app.example.com"
-[[routes.hosts.paths]]
-prefix = "/"
-upstream = "http://127.0.0.1:9080"
-```
-
-**DNS-Verhalten bei Apex+Wildcard:** Let’s Encrypt erzeugt typischerweise zwei Authorizations. Beide DNS-01-Challenges nutzen denselben Namen `_acme-challenge.example.com` mit **unterschiedlichen** TXT-Werten. SeDat (Cloudflare/`file`, ab v0.1.45) hält **beide** Records gleichzeitig; Cleanup entfernt nur eigene Einträge. Mehrere TXT am gleichen Namen sind bei LE üblich.
-
-### 3. Staging prüfen, dann Production
-
-```bash
-# Zert / Fehler
-echo cert | socat - UNIX-CONNECT:/run/sedat/admin.sock
-sudo journalctl -u sedat -e | grep -i acme
-
-# TLS (Staging-Zert wirkt im Browser untrusted – erwartet)
-echo | openssl s_client -connect www.example.com:443 -servername www.example.com 2>/dev/null | openssl x509 -noout -issuer -subject -dates
-```
-
-Wenn Staging sauber issued/renewed:
-
-1. `directory = "production"` setzen  
-2. **Prozess neu starten** (`systemctl restart sedat`) – nicht nur Reload, falls ACME-Loop schon mit Staging gestartet wurde bzw. bei enable-from-cold  
-3. Erneut `cert` / Browser prüfen  
-
-Rate-Limits: Production strenger als Staging – deshalb immer Staging zuerst.
-
-## Alternative ohne Cloudflare-API: `file` (manuell / halbautomatisch)
-
-Geeignet zum Lernen oder wenn kein DNS-API-Zugriff existiert. Für Produktion mit Auto-Renew eher Cloudflare oder Webhook.
-
-```toml
-[acme]
-enabled = true
-directory = "staging"
+directory = "staging"          # zuerst Staging!
 email = "admin@example.com"
 domains = ["www.example.com"]
 dns_provider = "file"
 dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
+# Zeit zum Eintragen + Propagieren, bevor SeDat die CA „ready“ meldet
+dns_propagation_wait_secs = 180
+ari = true
+renew_days_before = 30
 ```
 
-Ablauf:
+Apex + Wildcard:
 
-1. SeDat schreibt Challenge-Daten in `dns_file` (siehe Logs / Dateiinhalt).
-2. Du setzt manuell:
+```toml
+domains = ["example.com", "*.example.com"]
+# beide TXT-Werte stehen parallel unter _acme-challenge.example.com
+```
+
+### Ablauf
+
+1. Config validieren, Prozess **neu starten** (ACME enable-from-cold).  
+2. Logs und `dns_file` beobachten – SeDat schreibt Zeilen wie:
 
    ```text
-   _acme-challenge.www.example.com.  IN TXT  "<wert-aus-datei>"
+   _acme-challenge.www.example.com. IN TXT "…"
    ```
 
-3. Propagation prüfen:
+3. Am autoritativen DNS einen **TXT** mit genau diesem Wert anlegen (Zonensuffix nicht doppelt anhängen).  
+4. Innerhalb von `dns_propagation_wait_secs` öffentlich prüfen:
 
    ```bash
    dig +short TXT _acme-challenge.www.example.com @8.8.8.8
    ```
 
-4. SeDat setzt die Challenge ready und holt das Zert (Polling/Renew-Loop). Alte TXT danach löschen.
+5. Nach der Wartezeit meldet SeDat die Challenges ready und holt das Zertifikat. Alte TXT danach löschen.
 
-Bei Apex+Wildcard zwei Werte unter `_acme-challenge.example.com` parallel setzen.
+Für Auto-Renew in Produktion ist Handarbeit unpraktisch → später Cloudflare oder Webhook. Zum Lernen und für Lab/Staging mit eigenem DNS ist `file` der klare Weg.
 
-## Alternative: generischer `webhook`
+Lab-Checkliste: [examples/lab_ppc_at/README.md](../examples/lab_ppc_at/README.md).
 
-Wenn ein anderes DNS-System (Route53-Skript, PowerDNS, eigenes Tool) TXT setzen kann:
+---
 
-```toml
-[acme]
-dns_provider = "webhook"
-dns_webhook_url = "https://hooks.example.com/dns01"
-# SEDAT_DNS_WEBHOOK_BEARER oder:
-# dns_webhook_bearer = ""
+## 2. Staging prüfen, dann Production
+
+```bash
+echo cert | socat - UNIX-CONNECT:/run/sedat/admin.sock
+sudo journalctl -u sedat -e | grep -i acme
+echo | openssl s_client -connect www.example.com:443 -servername www.example.com 2>/dev/null \
+  | openssl x509 -noout -issuer -subject -dates
 ```
 
-SeDat `POST`et JSON mit `action` / `domain` / `fqdn` / optional `token`. Endpoint muss bei Present/Cleanup **2xx** liefern. Details: [phases/P13_02_dns_providers.md](phases/P13_02_dns_providers.md).
+Staging-Zerts sind im Browser untrusted – erwartet. Danach:
 
-## Checkliste „so schnell wie möglich“
+1. `directory = "production"`  
+2. **Restart** (nicht nur Reload)  
+3. TXT-Schritte erneut (neuer Challenge-Wert)
 
-1. Zone/API vorbereiten (Cloudflare-Token mit DNS Edit nur für diese Zone).  
-2. Config mit `directory = "staging"` und passenden `domains`.  
-3. `--validate` → `systemctl restart sedat`.  
-4. Logs/`cert` bis Leaf da ist.  
-5. `directory = "production"` → Restart.  
-6. Auto-Renew: `ari = true` lassen; Fallback `renew_days_before = 30`.  
-7. Monitoring: Admin `cert`, Audit-JSONL, optional Metriken.
+---
+
+## 3. Optional: Cloudflare (API)
+
+Wenn die Zone bei Cloudflare liegt und du Automatisierung willst (`dns_provider = "cloudflare"`).
+
+1. API-Token: Zone → DNS → **Edit**, Zone → Zone → **Read**, nur diese Zone.  
+2. Env `SEDAT_CLOUDFLARE_API_TOKEN` (nicht committen).  
+3. `dns_propagation_wait_secs = 0` (API ist schnell genug).  
+4. Config analog zu Abschnitt 1, nur Provider Cloudflare.
+
+```toml
+dns_provider = "cloudflare"
+# SEDAT_CLOUDFLARE_API_TOKEN=…
+dns_propagation_wait_secs = 0
+```
+
+---
+
+## 4. Optional: Webhook
+
+Eigenes DNS-Skript (PowerDNS, Route53, …):
+
+```toml
+dns_provider = "webhook"
+dns_webhook_url = "https://hooks.example.com/dns01"
+# SEDAT_DNS_WEBHOOK_BEARER oder dns_webhook_bearer
+```
+
+SeDat `POST`et JSON mit `action` / `domain` / `fqdn` / optional `token`; Endpoint muss **2xx** liefern. Details: [phases/P13_02_dns_providers.md](phases/P13_02_dns_providers.md).
+
+---
+
+## Checkliste
+
+1. `directory = "staging"`, passende `domains`.  
+2. Zuerst **`file`** + `dns_propagation_wait_secs` (z. B. 180) **oder** optional Cloudflare/Webhook.  
+3. `--validate` → **Restart**.  
+4. TXT setzen / API abwarten → `cert` / Logs.  
+5. `production` → Restart + erneute Challenge.  
+6. `ari = true`, Monitoring über Admin/`cert`.
 
 ## Troubleshooting
 
 | Symptom | Typische Ursache |
 |---------|------------------|
-| Challenge timeout | TXT nicht sichtbar / Propagation; falsche Zone; Token ohne DNS Edit |
-| Nur Wildcard, Apex rot im Browser | `example.com` fehlt in `domains` |
-| Staging ok, Production fail | Rate-Limit; Account; noch Staging-directory |
-| Reload ändert ACME nicht | enable-from-cold / Directory-Wechsel → **Restart** |
-| Viele TXT, Validierung fail | Alte Challenge-TXT nicht aufgeräumt (Antwort zu groß) |
-| Cloudflare „no active zone“ | Domain zeigt nicht auf CF-Zone; oder Token-Scope |
+| Challenge timeout | TXT nicht öffentlich; zu spät gesetzt; `dns_propagation_wait_secs` zu kurz |
+| Nur Wildcard, Apex rot | `example.com` fehlt in `domains` |
+| Staging ok, Production fail | Rate-Limit; noch Staging-directory; Restart vergessen |
+| Reload ändert ACME nicht | enable-from-cold → **Restart** |
+| Viele TXT / große Antwort | Alte Challenge-TXT löschen |
+| Cloudflare „no active zone“ | Nur relevant bei API-Provider: Zone/Token-Scope |
 
 ## Sicherheit
 
-- API-Token **nicht** ins Git; Prefer Env / `0600`-Datei, Owner `sedat`.
-- Enger Scope (eine Zone, nur DNS Edit).
-- SeDat terminiert TLS; Backend (Seda) nur intern, siehe [CONNECTION.md](CONNECTION.md).
-- PQC-Key-Exchange ist **unabhängig** von DNS-01 – siehe [PQC.md](PQC.md).
+- API-Tokens (falls Cloudflare/Webhook) nicht ins Git; Prefer Env / `0600`.  
+- SeDat terminiert TLS; Backend intern ([CONNECTION.md](CONNECTION.md)).  
+- PQC-Key-Exchange ist unabhängig von DNS-01 ([PQC.md](PQC.md)).
 
 ## Verwandte Doku
 
-- [CONFIG.md](CONFIG.md) – alle ACME-Felder  
-- [INSTALL.md](INSTALL.md) – Erstinstallation  
-- [OPERATIONS.md](OPERATIONS.md) – ARI, Pebble, Admin  
+- [CONFIG.md](CONFIG.md) · [INSTALL.md](INSTALL.md) · [OPERATIONS.md](OPERATIONS.md)  
 - [examples/config/full.example.toml](../examples/config/full.example.toml)  
-- [examples/acme_staging/README.md](../examples/acme_staging/README.md)  
+- [examples/lab_ppc_at/](../examples/lab_ppc_at/) · [examples/acme_staging/README.md](../examples/acme_staging/README.md)  
 - Let’s Encrypt: [Challenge Types – DNS-01](https://letsencrypt.org/docs/challenge-types/)

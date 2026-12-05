@@ -138,13 +138,15 @@ nicht exposed.
 ## ACME DNS-01 (Tipp)
 
 1. Zuerst **`directory = "staging"`** (Let’s Encrypt Staging) oder Pebble in Dev.
-2. `dns_provider`: `file` (manuell/CI), `cloudflare`, oder `webhook`.
-3. Secrets über Env (`SEDAT_CLOUDFLARE_API_TOKEN`, `SEDAT_DNS_WEBHOOK_BEARER`), nicht committen.
+2. **Zuerst manuell:** `dns_provider = "file"` + `dns_propagation_wait_secs` (z. B. 180),
+   TXT am eigenen DNS setzen. Optional später: `cloudflare` oder `webhook`.
+3. Secrets (nur bei Cloudflare/Webhook) über Env, nicht committen.
 4. Nach erfolgreichem Staging auf `production` wechseln und Prozess **neu starten**,
    wenn ACME zuvor cold war (`restart_required` / P15.3).
 
-Schrittführung (eine Site + Apex/Wildcard): **[ACME_DNS01.md](ACME_DNS01.md)** ·
-ausführlich [ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md).  
+Schrittführung: **[ACME_DNS01.md](ACME_DNS01.md)** (manuell zuerst) ·
+[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md) · Lab
+[examples/lab_ppc_at/](../examples/lab_ppc_at/).  
 Felder: [CONFIG.md](CONFIG.md), Provider: [phases/P13_02_dns_providers.md](phases/P13_02_dns_providers.md).
 
 ## Verifikation nach Start
