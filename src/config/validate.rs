@@ -66,6 +66,22 @@ fn err(line: usize, message: impl Into<String>) -> ValidationError {
     }
 }
 
+/// Hop-by-hop / framing headers must not be set as fixed route response headers.
+fn is_forbidden_fixed_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection"
+            | "keep-alive"
+            | "proxy-connection"
+            | "transfer-encoding"
+            | "te"
+            | "trailer"
+            | "upgrade"
+            | "content-length"
+            | "host"
+    )
+}
+
 /// Validate a parsed config against regex/semantic rules.
 pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), ValidationError> {
     for field in [
@@ -155,6 +171,41 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                 cfg.logging.request_id_header
             ),
         ));
+    }
+
+    for (key, value) in [
+        (
+            "security_headers.content_security_policy",
+            cfg.security_headers.content_security_policy.as_str(),
+        ),
+        (
+            "security_headers.strict_transport_security",
+            cfg.security_headers.strict_transport_security.as_str(),
+        ),
+        (
+            "security_headers.permissions_policy",
+            cfg.security_headers.permissions_policy.as_str(),
+        ),
+        (
+            "security_headers.referrer_policy",
+            cfg.security_headers.referrer_policy.as_str(),
+        ),
+    ] {
+        if value.is_empty() {
+            continue;
+        }
+        if !crate::proxy::is_safe_header_value(value) {
+            return Err(err(
+                find_line(source, value),
+                format!("{key} must be printable ASCII without CR/LF"),
+            ));
+        }
+        if value.len() > 8_192 {
+            return Err(err(
+                find_line(source, key),
+                format!("{key} exceeds 8192 bytes"),
+            ));
+        }
     }
 
     if !crate::audit::valid_audit_path(&cfg.logging.audit_jsonl) {
@@ -372,6 +423,45 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                         p.upstream_mtls_ca.trim()
                     ),
                 ));
+            }
+            if p.response_headers.len() > 32 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` has more than 32 response_headers",
+                        p.prefix
+                    ),
+                ));
+            }
+            for h in &p.response_headers {
+                let name = h.name.trim();
+                let value = h.value.trim();
+                if !crate::proxy::valid_header_name(name) {
+                    return Err(err(
+                        find_line(source, &h.name),
+                        format!("invalid response_headers name `{name}`"),
+                    ));
+                }
+                if is_forbidden_fixed_header(name) {
+                    return Err(err(
+                        find_line(source, &h.name),
+                        format!("response_headers name `{name}` is reserved/hop-by-hop"),
+                    ));
+                }
+                if !crate::proxy::is_safe_header_value(value) {
+                    return Err(err(
+                        find_line(source, &h.name),
+                        format!(
+                            "response_headers `{name}` value must be printable ASCII without CR/LF"
+                        ),
+                    ));
+                }
+                if value.len() > 8_192 {
+                    return Err(err(
+                        find_line(source, &h.name),
+                        format!("response_headers `{name}` value exceeds 8192 bytes"),
+                    ));
+                }
             }
             for entry in &p.upstream_allowlist {
                 if !is_allowlist_entry(entry) {
@@ -677,5 +767,42 @@ prefix = "/"
 upstream = "http://127.0.0.1:9080"
 "#;
         parse_toml(toml).expect("webhook with url should validate");
+    }
+
+    #[test]
+    fn accepts_route_response_headers() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+response_headers = [
+  { name = "Cache-Control", value = "no-store" },
+  { name = "Content-Security-Policy", value = "default-src 'none'" },
+]
+"#;
+        parse_toml(toml).expect("route response_headers should validate");
+    }
+
+    #[test]
+    fn rejects_hop_by_hop_response_header() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+response_headers = [
+  { name = "Transfer-Encoding", value = "chunked" },
+]
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(
+            err.to_string().contains("reserved") || err.to_string().contains("hop"),
+            "{err}"
+        );
     }
 }

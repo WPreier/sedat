@@ -86,6 +86,7 @@ fn test_config(upstream: &str) -> SedatConfig {
         experimental: Default::default(),
         logging: Default::default(),
         hardening: Default::default(),
+        security_headers: Default::default(),
     }
 }
 
@@ -140,6 +141,11 @@ async fn proxies_known_host() {
         .unwrap();
     let resp = sender.send_request(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers().contains_key("content-security-policy"));
+    assert!(resp.headers().contains_key("permissions-policy"));
+    assert!(resp.headers().contains_key("referrer-policy"));
+    // Plaintext listener → no HSTS
+    assert!(!resp.headers().contains_key("strict-transport-security"));
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     assert!(
         String::from_utf8_lossy(&bytes).contains("upstream-ok"),

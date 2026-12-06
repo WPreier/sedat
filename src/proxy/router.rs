@@ -21,6 +21,8 @@ pub struct RouteMatch {
     pub upstream_mtls_key: String,
     /// Optional CA PEM to verify upstream TLS (empty = webpki roots).
     pub upstream_mtls_ca: String,
+    /// Fixed response headers for this route (after global security headers).
+    pub response_headers: Vec<crate::config::FixedResponseHeader>,
 }
 
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
@@ -50,6 +52,7 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         upstream_mtls_cert: p.upstream_mtls_cert.clone(),
         upstream_mtls_key: p.upstream_mtls_key.clone(),
         upstream_mtls_ca: p.upstream_mtls_ca.clone(),
+        response_headers: p.response_headers.clone(),
     })
 }
 

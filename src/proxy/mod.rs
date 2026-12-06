@@ -4,6 +4,7 @@ mod forward;
 mod proxy_protocol;
 mod request_id;
 mod router;
+mod security_headers;
 mod upstream_mtls;
 mod upstream_pin;
 
@@ -19,6 +20,10 @@ pub use request_id::{
     sanitize_request_id, valid_header_name, DEFAULT_REQUEST_ID_HEADER, MAX_REQUEST_ID_LEN,
 };
 pub use router::{resolve_route, RouteMatch};
+pub use security_headers::{
+    append_security_headers_raw, apply_fixed_response_headers, apply_security_headers,
+    is_safe_header_value,
+};
 pub use upstream_mtls::{build_upstream_client_config, UpstreamTlsPaths};
 pub use upstream_pin::{
     expand_allowlist, filter_pinned_addrs, filter_pinned_addrs_expanded, ip_allowed_by_pin,
@@ -113,6 +118,18 @@ fn attach_request_id(
     resp
 }
 
+/// Request-id + edge security headers for any client-visible response.
+fn finalize_client_response(
+    resp: Response<BoxBody>,
+    cfg: &SedatConfig,
+    rid: Option<&str>,
+    on_tls: bool,
+) -> Response<BoxBody> {
+    let mut resp = attach_request_id(resp, &cfg.logging.request_id_header, rid);
+    apply_security_headers(&mut resp, &cfg.security_headers, on_tls);
+    resp
+}
+
 /// Pre-hyper HTTP/1 early reject: response header + JSONL + tracing with request_id.
 #[allow(clippy::too_many_arguments)]
 async fn write_early_http_deny(
@@ -158,6 +175,8 @@ async fn write_early_http_deny(
     if let Some(ref id) = rid {
         resp.push_str(&format!("{}: {id}\r\n", cfg.logging.request_id_header));
     }
+    // Early deny runs on the plaintext accept path today.
+    append_security_headers_raw(&mut resp, &cfg.security_headers, false);
     resp.push_str("\r\n");
     resp.push_str(body);
     let _ = stream.write_all(resp.as_bytes()).await;
@@ -174,15 +193,12 @@ fn deny_response(
     body: &str,
     host: Option<&str>,
     path: Option<&str>,
+    on_tls: bool,
 ) -> Response<BoxBody> {
     state
         .audit
         .emit_proxy_deny(reason, status.as_u16(), &peer.to_string(), rid, host, path);
-    attach_request_id(
-        html_response(status, body),
-        &cfg.logging.request_id_header,
-        rid,
-    )
+    finalize_client_response(html_response(status, body), cfg, rid, on_tls)
 }
 
 type BoxBody = ForwardBody;
@@ -271,6 +287,7 @@ where
     B::Error: std::error::Error + Send + Sync + 'static,
 {
     let cfg = state.config.load_full();
+    let on_tls = tls_sni.is_some();
     let rid = resolve_request_id(
         req.headers(),
         cfg.logging.request_id,
@@ -338,6 +355,7 @@ where
                 "<h1>429 Too Many Requests</h1>",
                 None,
                 Some(&path),
+                on_tls,
             ));
         }
         RateOutcome::Banned => {
@@ -351,6 +369,7 @@ where
                 "<h1>403 Forbidden</h1><p>Temporarily banned</p>",
                 None,
                 Some(&path),
+                on_tls,
             ));
         }
     }
@@ -366,6 +385,7 @@ where
             "<h1>400 Bad Request</h1><p>Transfer-Encoding and Content-Length conflict</p>",
             None,
             Some(&path),
+            on_tls,
         ));
     }
 
@@ -387,6 +407,7 @@ where
             "<h1>431 Request Header Fields Too Large</h1>",
             None,
             Some(&path),
+            on_tls,
         ));
     }
 
@@ -411,6 +432,7 @@ where
                         "<h1>400 Bad Request</h1><p>Absolute-URI / Host mismatch</p>",
                         Some(host_hdr),
                         Some(&path),
+                        on_tls,
                     ));
                 }
             }
@@ -428,15 +450,12 @@ where
             "<h1>400 Bad Request</h1><p>Invalid path</p>",
             None,
             Some(&path),
+            on_tls,
         ));
     }
 
     if let Some(resp) = embed::maybe_serve(&cfg.embedded_docs, &path) {
-        return Ok(attach_request_id(
-            resp,
-            &cfg.logging.request_id_header,
-            rid_ref,
-        ));
+        return Ok(finalize_client_response(resp, &cfg, rid_ref, on_tls));
     }
 
     // HTTP/1.1: Host header. HTTP/2: often only :authority (uri.authority) — Chrome does this.
@@ -452,6 +471,7 @@ where
             "<h1>400 Bad Request</h1><p>Missing Host</p>",
             None,
             Some(&path),
+            on_tls,
         ));
     }
 
@@ -467,6 +487,7 @@ where
                 "<h1>421 Misdirected Request</h1><p>SNI/Host mismatch</p>",
                 Some(&host),
                 Some(&path),
+                on_tls,
             ));
         }
     }
@@ -482,6 +503,7 @@ where
             DEFAULT_404_HTML,
             Some(&host),
             Some(&path),
+            on_tls,
         ));
     };
 
@@ -518,8 +540,11 @@ where
                     "proxied"
                 );
             }
+            let mut resp = Response::from_parts(parts, body);
+            apply_security_headers(&mut resp, &cfg.security_headers, on_tls);
+            apply_fixed_response_headers(&mut resp, &route.response_headers);
             // Pass through without re-buffering so H3 (and others) can stream frames.
-            Ok(Response::from_parts(parts, body))
+            Ok(resp)
         }
         Err(e) => {
             if let Some(ref id) = rid {
@@ -545,11 +570,14 @@ where
             } else {
                 "502 Bad Gateway"
             };
-            Ok(attach_request_id(
+            let mut resp = finalize_client_response(
                 html_response(status, &format!("<h1>{title}</h1><p>{e}</p>")),
-                &cfg.logging.request_id_header,
+                &cfg,
                 rid_ref,
-            ))
+                on_tls,
+            );
+            apply_fixed_response_headers(&mut resp, &route.response_headers);
+            Ok(resp)
         }
     }
 }

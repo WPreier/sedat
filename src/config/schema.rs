@@ -37,6 +37,9 @@ pub struct SedatConfig {
     /// Linux sandbox (Landlock / seccomp) after privilege drop.
     #[serde(default)]
     pub hardening: HardeningConfig,
+    /// Browser security response headers (CSP, HSTS, …) injected by SeDat.
+    #[serde(default)]
+    pub security_headers: SecurityHeadersConfig,
 }
 
 /// `[server]` table.
@@ -244,6 +247,15 @@ pub struct HostRoute {
     pub paths: Vec<PathRoute>,
 }
 
+/// One fixed response header set by SeDat for a path route.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FixedResponseHeader {
+    /// HTTP header name (token).
+    pub name: String,
+    /// Header value (printable ASCII, no CR/LF).
+    pub value: String,
+}
+
 /// Path prefix → upstream.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PathRoute {
@@ -276,6 +288,10 @@ pub struct PathRoute {
     /// Empty with `https://` → public webpki roots (not for private CAs).
     #[serde(default)]
     pub upstream_mtls_ca: String,
+    /// Fixed response headers for this route (applied after global
+    /// `[security_headers]`; same name overwrites). Empty = none.
+    #[serde(default)]
+    pub response_headers: Vec<FixedResponseHeader>,
 }
 
 fn default_upstream_dns_refresh() -> u64 {
@@ -292,6 +308,7 @@ impl Default for PathRoute {
             upstream_mtls_cert: String::new(),
             upstream_mtls_key: String::new(),
             upstream_mtls_ca: String::new(),
+            response_headers: vec![],
         }
     }
 }
@@ -328,6 +345,61 @@ impl Default for ProxyProtocolConfig {
             inbound_enabled: false,
             inbound_allowlist: Vec::new(),
             inbound_placement: default_inbound_placement(),
+        }
+    }
+}
+
+/// `[security_headers]` table — edge-owned browser security headers.
+///
+/// When `enabled`, SeDat **overwrites** these response headers so upstream
+/// cannot weaken the edge policy. Empty string omits that header. HSTS is
+/// only attached on TLS responses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityHeadersConfig {
+    /// Inject configured security headers on client responses (default **true**).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// `Content-Security-Policy` value (empty = omit).
+    #[serde(default = "default_csp")]
+    pub content_security_policy: String,
+    /// `Strict-Transport-Security` value; applied only on TLS (empty = omit).
+    #[serde(default = "default_hsts")]
+    pub strict_transport_security: String,
+    /// `Permissions-Policy` value (empty = omit).
+    #[serde(default = "default_permissions_policy")]
+    pub permissions_policy: String,
+    /// `Referrer-Policy` value (empty = omit).
+    #[serde(default = "default_referrer_policy")]
+    pub referrer_policy: String,
+}
+
+fn default_csp() -> String {
+    // style-src allows inline for typical static sites; tighten per app as needed.
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+        .into()
+}
+
+fn default_hsts() -> String {
+    "max-age=31536000; includeSubDomains".into()
+}
+
+fn default_permissions_policy() -> String {
+    "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+        .into()
+}
+
+fn default_referrer_policy() -> String {
+    "strict-origin-when-cross-origin".into()
+}
+
+impl Default for SecurityHeadersConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            content_security_policy: default_csp(),
+            strict_transport_security: default_hsts(),
+            permissions_policy: default_permissions_policy(),
+            referrer_policy: default_referrer_policy(),
         }
     }
 }

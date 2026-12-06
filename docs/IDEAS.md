@@ -72,6 +72,8 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 
 | Item | Notes | Suggested |
 |------|-------|-----------|
+| **Security response headers** (CSP / HSTS / Permissions-Policy / Referrer-Policy) | Edge-owned `[security_headers]`, overwrite upstream | **done** v0.2.1 |
+| **Fixed response headers per route** | `response_headers` on path route; after global security headers | **done** v0.2.2 |
 | Upstream pin: Hostname-Literal + periodisches Re-Resolve | Pin by name + refresh DNS on interval | **done P12.5** |
 | Request-ID on all early deny paths | Close remaining gaps (pre-hyper 400/431) | **done P11.2** |
 | Hot-reload without process restart | Limits + static TLS (P14.1) + ban-share/ACME live knobs (P14.6); listen/sandbox/metrics/ACME-cold still restart | **done P14.6** |

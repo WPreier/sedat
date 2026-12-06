@@ -170,6 +170,7 @@ mod proxy {
             experimental: sedat::config::ExperimentalConfig { h3: true },
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         let limiter = Limiter::new(limits);
         let state = ProxyState::new(cfg);

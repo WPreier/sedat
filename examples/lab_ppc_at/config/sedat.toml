@@ -52,6 +52,10 @@ rate_limit_burst = 20
 landlock = "off"
 seccomp = "off"
 
+# Defaults are already secure; explicit for the lab.
+[security_headers]
+enabled = true
+
 [logging]
 level = "info"
 

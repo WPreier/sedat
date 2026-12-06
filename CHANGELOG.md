@@ -5,6 +5,30 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] – 2026-12-06
+
+### Added
+
+- **Per-route `response_headers`:** fixed name/value pairs on each path route,
+  applied after global `[security_headers]` (same name overwrites). Hop-by-hop
+  names rejected at validation. Docs: CONFIG / SECURITY.
+
+  *Hinweis / review tip:* Anregung zu „festen Antwort-Headern je Route“ aus
+  einer **Claude**-Code-Review (Anthropic); Umsetzung in SeDat.
+
+## [0.2.1] – 2026-12-05
+
+### Added
+
+- **`[security_headers]`:** SeDat injects `Content-Security-Policy`,
+  `Strict-Transport-Security` (TLS only), `Permissions-Policy`, and
+  `Referrer-Policy` on client responses (overwrite upstream; configurable;
+  default on). Docs: CONFIG / SECURITY.
+
+  *Hinweis / review tip:* Fehlende Browser-Sicherheitsheader (CSP, HSTS,
+  Permissions-Policy, Referrer-Policy) wurden von **Claude** (Anthropic) in
+  einer Review angemerkt; SeDat stellt die Werte am Edge bereit.
+
 ## [0.2.0] – 2026-12-05
 
 ### Fixed

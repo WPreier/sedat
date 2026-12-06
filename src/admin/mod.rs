@@ -715,6 +715,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         sample_state_with(cfg, AuditSink::disabled())
     }
@@ -972,6 +973,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         let state = sample_state_with(cfg, audit.clone());
 
@@ -1030,6 +1032,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.admin_token = "good-token".into();
         let dir = tempfile::tempdir().unwrap();
@@ -1102,6 +1105,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -1154,6 +1158,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.admin_token = "ban-token".into();
         let mut state = sample_state_with(cfg, audit);
@@ -1362,6 +1367,7 @@ upstream = "http://127.0.0.1:9"
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.admin_token_file = token_path.to_string_lossy().into();
         cfg.server.admin_token_overlap_secs = 120;
@@ -1413,6 +1419,7 @@ upstream = "http://127.0.0.1:9"
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -1464,6 +1471,7 @@ upstream = "http://127.0.0.1:9"
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.admin_token = "metrics-secret".into();
         let state = sample_state_with(cfg, audit);

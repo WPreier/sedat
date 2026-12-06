@@ -53,6 +53,7 @@ fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
         experimental: Default::default(),
         logging: Default::default(),
         hardening: Default::default(),
+        security_headers: Default::default(),
     };
     (cfg, tls_state)
 }

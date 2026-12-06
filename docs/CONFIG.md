@@ -59,6 +59,11 @@ upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 # upstream_mtls_cert = "./certs/client.crt"   # optional mTLS (both cert+key)
 # upstream_mtls_key  = "./certs/client.key"
 # upstream_mtls_ca   = "./certs/upstream-ca.crt"  # empty = webpki roots
+# Feste Antwort-Header (nach [security_headers]; gleicher Name überschreibt):
+# response_headers = [
+#   { name = "Cache-Control", value = "no-store" },
+#   { name = "Content-Security-Policy", value = "default-src 'none'" },
+# ]
 
 [proxy_protocol]
 outbound = "v2"          # off | v1 | v2
@@ -94,6 +99,14 @@ h3 = false
 [hardening]
 landlock = "auto"   # auto | off | required
 seccomp = "auto"    # auto | off | required (BPF allowlist; auto falls back to NO_NEW_PRIVS)
+
+[security_headers]
+enabled = true
+# Empty string omits that header. SeDat overwrites upstream values when enabled.
+content_security_policy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+strict_transport_security = "max-age=31536000; includeSubDomains"  # TLS responses only
+permissions_policy = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+referrer_policy = "strict-origin-when-cross-origin"
 
 [logging]
 level = "info"

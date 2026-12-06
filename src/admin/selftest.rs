@@ -644,6 +644,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -677,6 +678,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -710,6 +712,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -737,6 +740,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         let state = state_with_cfg(cfg);
@@ -760,6 +764,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -808,6 +813,7 @@ mod tests {
             experimental: Default::default(),
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();

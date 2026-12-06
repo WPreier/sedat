@@ -51,6 +51,7 @@ fn test_config(upstream: &str, audit_path: &str) -> SedatConfig {
         experimental: Default::default(),
         logging,
         hardening: Default::default(),
+        security_headers: Default::default(),
     }
 }
 

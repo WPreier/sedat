@@ -78,6 +78,7 @@ mod corpus {
             experimental: sedat::config::ExperimentalConfig { h3: true },
             logging: Default::default(),
             hardening: Default::default(),
+            security_headers: Default::default(),
         };
         let limiter = Limiter::new(limits);
         (ProxyState::new(cfg), tls_state, limiter)

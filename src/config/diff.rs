@@ -302,6 +302,37 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
         &new.logging.audit_jsonl_max_age_secs.to_string(),
     );
 
+    push(
+        &mut out,
+        "security_headers.enabled",
+        &old.security_headers.enabled.to_string(),
+        &new.security_headers.enabled.to_string(),
+    );
+    push(
+        &mut out,
+        "security_headers.content_security_policy",
+        &old.security_headers.content_security_policy,
+        &new.security_headers.content_security_policy,
+    );
+    push(
+        &mut out,
+        "security_headers.strict_transport_security",
+        &old.security_headers.strict_transport_security,
+        &new.security_headers.strict_transport_security,
+    );
+    push(
+        &mut out,
+        "security_headers.permissions_policy",
+        &old.security_headers.permissions_policy,
+        &new.security_headers.permissions_policy,
+    );
+    push(
+        &mut out,
+        "security_headers.referrer_policy",
+        &old.security_headers.referrer_policy,
+        &new.security_headers.referrer_policy,
+    );
+
     // Route upstreams — compact summary of host→upstream pairs.
     let old_routes = route_summary(old);
     let new_routes = route_summary(new);

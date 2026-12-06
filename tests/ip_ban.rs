@@ -58,6 +58,7 @@ fn test_config(audit_path: &str) -> SedatConfig {
         experimental: Default::default(),
         logging,
         hardening: Default::default(),
+        security_headers: Default::default(),
     }
 }
 

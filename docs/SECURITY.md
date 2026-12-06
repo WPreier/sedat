@@ -58,6 +58,25 @@ seccomp = "auto"    # auto | off | required  (BPF allowlist; auto→NO_NEW_PRIVS
 
 Applied **after** privilege drop. Unsupported kernels: `auto` skips; `required` fails closed.
 
+## Browser security headers
+
+SeDat injects edge-owned response headers (default **on**). Values are configurable under `[security_headers]`; empty string omits a header. When enabled, SeDat **overwrites** upstream so the edge policy cannot be weakened.
+
+*Herkunft:* Die Lücke (CSP / HSTS / Permissions-Policy / Referrer-Policy sowie
+danach feste Header je Route) wurde in einer **Claude**-Review (Anthropic)
+angemerkt und in v0.2.1 / v0.2.2 umgesetzt.
+
+| Header | Default | Notes |
+|--------|---------|--------|
+| `Content-Security-Policy` | restrictive `default-src 'self'` (+ inline styles) | Tighten `script-src` / CDN hosts per app |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | **TLS responses only** |
+| `Permissions-Policy` | common powerful features disabled | |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | |
+
+Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG.md).
+
+**Per-route fixed headers:** each path may set `response_headers = [{ name, value }, …]` (max 32). Applied **after** global `[security_headers]` so a route can tighten CSP or add `Cache-Control` / custom headers. Hop-by-hop names (`Transfer-Encoding`, `Connection`, …) are rejected at validation.
+
 ## Rate limits & hygiene
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).

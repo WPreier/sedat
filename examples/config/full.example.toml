@@ -88,6 +88,10 @@ upstream = "http://10.0.0.20:8080"
 [[routes.hosts.paths]]
 prefix = "/"
 upstream = "http://10.0.0.21:8080"
+# Feste Antwort-Header nur für diese Route (nach [security_headers]):
+# response_headers = [
+#   { name = "Cache-Control", value = "public, max-age=60" },
+# ]
 
 # ─── PROXY Protocol ─────────────────────────────────────────────────────────
 [proxy_protocol]
@@ -141,6 +145,15 @@ h3 = false
 [hardening]
 landlock = "auto"   # auto | off | required
 seccomp = "auto"    # auto | off | required
+
+# ─── Browser-Sicherheitsheader (SeDat überschreibt Upstream) ────────────────
+# Leerstring = Header weglassen. HSTS nur auf TLS-Antworten.
+[security_headers]
+enabled = true
+content_security_policy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+strict_transport_security = "max-age=31536000; includeSubDomains"
+permissions_policy = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+referrer_policy = "strict-origin-when-cross-origin"
 
 # ─── Logging / Audit ────────────────────────────────────────────────────────
 [logging]

@@ -38,6 +38,19 @@ cargo build --release
 # cargo build --release --features http3
 ```
 
+### Beispiel: `bmdhelp` auf ppclmt2
+
+Account `bmdhelp`, Arbeitsbaum typisch unter `/var/lib/bmdhelp` (Clone von SeDat
+dort bzw. Unterverzeichnis `sedat` — Pfad anpassen):
+
+```bash
+ssh bmdhelp@192.168.191.130   # ppclmt2
+cd /var/lib/bmdhelp/sedat     # oder wo der Clone liegt
+git fetch origin && git checkout main && git pull --ff-only origin main
+cargo build --release
+# Binary/Dienst wie unten stop → install → start (oder Docker Compose neu bauen)
+```
+
 Binary austauschen (Downtime kurz):
 
 ```bash
