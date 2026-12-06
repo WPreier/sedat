@@ -156,6 +156,12 @@ fn allowed_syscalls() -> Vec<i64> {
         libc::SYS_readlinkat,
         libc::SYS_faccessat,
         libc::SYS_faccessat2,
+        // admin socket ACL (chmod 0600/0660; chown group may still EPERM after drop)
+        libc::SYS_fchmod,
+        libc::SYS_chmod,
+        libc::SYS_fchown,
+        libc::SYS_chown,
+        libc::SYS_lchown,
         // misc process
         libc::SYS_getpid,
         libc::SYS_gettid,
