@@ -100,7 +100,9 @@ In der TOML:
 user = "sedat"
 group = "sedat"
 state_dir = "/var/lib/sedat"
-admin_socket = "/run/sedat/admin.sock"
+# Prefer under state_dir (Landlock-friendly), or /run/sedat with v0.2.3+
+admin_socket = "/var/lib/sedat/admin.sock"
+# admin_socket = "/run/sedat/admin.sock"
 ```
 
 SeDat bindet zuerst (ggf. als root / mit `CAP_NET_BIND_SERVICE`) und droppt

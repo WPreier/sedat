@@ -18,7 +18,7 @@ fn seccomp_required_blocks_mount_in_child() {
             landlock: "off".into(),
             seccomp: "required".into(),
         };
-        if let Err(e) = apply_sandbox(&h, Path::new("."), &[]) {
+        if let Err(e) = apply_sandbox(&h, Path::new("."), &[], &[]) {
             eprintln!("apply_sandbox: {e}");
             unsafe { libc::_exit(2) };
         }

@@ -149,6 +149,22 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         info!(%tls_addr, "bound HTTPS");
     }
 
+    // Admin socket parent must exist and be writable after drop + Landlock.
+    let admin_sock = PathBuf::from(&cfg.server.admin_socket);
+    let admin_parent = admin_sock
+        .parent()
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty());
+    if let Some(ref parent) = admin_parent {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        if let Some(ref user) = cfg.server.user {
+            if let Err(e) = chown_path_to_user(parent, user, cfg.server.group.as_deref()) {
+                warn!(error = %e, path = %parent.display(), "chown admin socket parent failed");
+            }
+        }
+    }
+
     // Privilege drop after bind, then optional Landlock/seccomp sandbox.
     match hardening::drop_privileges(&cfg.server)? {
         hardening::DropResult::Dropped { user } => info!(user, "running unprivileged"),
@@ -166,10 +182,13 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         .flatten()
         .collect();
         let ro_refs: Vec<&std::path::Path> = owned_ro.iter().map(|p| p.as_path()).collect();
+        let rw_owned: Vec<PathBuf> = admin_parent.iter().cloned().collect();
+        let rw_refs: Vec<&std::path::Path> = rw_owned.iter().map(|p| p.as_path()).collect();
         match hardening::apply_sandbox(
             &cfg.hardening,
             std::path::Path::new(&cfg.server.state_dir),
             &ro_refs,
+            &rw_refs,
         )? {
             hardening::SandboxResult::Applied { landlock, seccomp } => {
                 info!(%landlock, %seccomp, "sandbox ready")
@@ -181,6 +200,16 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
     }
     hardening::sd_notify_ready();
+    if let Some(interval) = hardening::watchdog_interval() {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(interval);
+            loop {
+                tick.tick().await;
+                hardening::sd_notify_watchdog();
+            }
+        });
+        info!(?interval, "systemd watchdog pings enabled");
+    }
 
     let audit = match AuditSink::from_logging(
         &cfg.logging.audit_jsonl,
@@ -294,5 +323,43 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
 
     info!(version = VERSION, "SeDat running");
     http_task.await??;
+    Ok(())
+}
+
+/// Best-effort `chown` so the dropped user can create the admin Unix socket.
+#[cfg(unix)]
+fn chown_path_to_user(
+    path: &std::path::Path,
+    user: &str,
+    group: Option<&str>,
+) -> std::io::Result<()> {
+    use nix::unistd::{chown, Gid, Group, Uid, User};
+    let u = User::from_name(user)
+        .map_err(std::io::Error::other)?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("user `{user}` not found"),
+            )
+        })?;
+    let gid = if let Some(gname) = group {
+        Group::from_name(gname)
+            .map_err(std::io::Error::other)?
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("group `{gname}` not found"),
+                )
+            })?
+            .gid
+    } else {
+        u.gid
+    };
+    chown(
+        path,
+        Some(Uid::from_raw(u.uid.as_raw())),
+        Some(Gid::from_raw(gid.as_raw())),
+    )
+    .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
     Ok(())
 }

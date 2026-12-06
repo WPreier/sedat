@@ -43,7 +43,10 @@ docker compose -f docker-compose.dev.yml up --build
 
 Unit file: [`deploy/sedat.service`](../deploy/sedat.service).
 
-- `Type=notify`, `WatchdogSec=` set.
+- `Type=notify`, `WatchdogSec=` set — SeDat must send real `READY=1` /
+  `WATCHDOG=1` on `$NOTIFY_SOCKET` (v0.2.3+). Without that, `systemctl start`
+  hangs. Put `admin_socket` under `state_dir` **or** rely on Landlock RW for
+  the socket parent (also v0.2.3+); otherwise admin bind fails after Landlock.
 - Start as root (or with `CAP_NET_BIND_SERVICE`), drop via SeDat config `user`/`group`.
 - `ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true` recommended.
 - Align with `[hardening] landlock/seccomp = "auto"` inside the process.

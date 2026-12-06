@@ -98,10 +98,14 @@ pub fn drop_privileges(server: &ServerConfig) -> std::io::Result<DropResult> {
 /// Apply Landlock + seccomp / NO_NEW_PRIVS after privilege drop (Linux).
 ///
 /// Modes: `auto` (skip on unsupported), `off`, `required` (fail closed).
+///
+/// `extra_rw` paths (e.g. admin socket parent under `/run/sedat`) are writable
+/// in addition to `state_dir`.
 pub fn apply_sandbox(
     hardening: &HardeningConfig,
     state_dir: &Path,
     extra_ro: &[&Path],
+    extra_rw: &[&Path],
 ) -> std::io::Result<SandboxResult> {
     if hardening.landlock == "off" && hardening.seccomp == "off" {
         return Ok(SandboxResult::Disabled);
@@ -109,7 +113,7 @@ pub fn apply_sandbox(
 
     #[cfg(target_os = "linux")]
     {
-        let landlock = apply_landlock(&hardening.landlock, state_dir, extra_ro)?;
+        let landlock = apply_landlock(&hardening.landlock, state_dir, extra_ro, extra_rw)?;
         let seccomp = apply_seccomp(&hardening.seccomp)?;
         info!(%landlock, %seccomp, "sandbox applied after privilege drop");
         Ok(SandboxResult::Applied { landlock, seccomp })
@@ -117,7 +121,7 @@ pub fn apply_sandbox(
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (state_dir, extra_ro);
+        let _ = (state_dir, extra_ro, extra_rw);
         let reason = "sandbox not supported on this platform".to_string();
         if hardening.landlock == "required" || hardening.seccomp == "required" {
             return Err(std::io::Error::new(
@@ -131,11 +135,16 @@ pub fn apply_sandbox(
 }
 
 #[cfg(target_os = "linux")]
-fn apply_landlock(mode: &str, state_dir: &Path, extra_ro: &[&Path]) -> std::io::Result<String> {
+fn apply_landlock(
+    mode: &str,
+    state_dir: &Path,
+    extra_ro: &[&Path],
+    extra_rw: &[&Path],
+) -> std::io::Result<String> {
     if mode == "off" {
         return Ok("off".into());
     }
-    match try_landlock(state_dir, extra_ro) {
+    match try_landlock(state_dir, extra_ro, extra_rw) {
         Ok(msg) => Ok(msg),
         Err(e) if mode == "auto" => {
             info!(error = %e, "landlock unavailable; continuing (auto)");
@@ -147,10 +156,14 @@ fn apply_landlock(mode: &str, state_dir: &Path, extra_ro: &[&Path]) -> std::io::
     }
 }
 
-/// Best-effort Landlock ABI: restrict to state_dir (RW) and optional RO paths.
+/// Best-effort Landlock ABI: restrict to state_dir (RW) and optional RO/RW paths.
 /// Uses raw syscalls so we degrade cleanly when the kernel lacks Landlock.
 #[cfg(target_os = "linux")]
-fn try_landlock(state_dir: &Path, extra_ro: &[&Path]) -> Result<String, String> {
+fn try_landlock(
+    state_dir: &Path,
+    extra_ro: &[&Path],
+    extra_rw: &[&Path],
+) -> Result<String, String> {
     // Landlock syscall numbers (x86_64 / aarch64 share these since ABI introduction).
     // We probe via landlock_create_ruleset; ENOSYS / EOPNOTSUPP → unsupported.
     const LANDLOCK_CREATE_RULESET: libc::c_long = 444;
@@ -260,11 +273,19 @@ fn try_landlock(state_dir: &Path, extra_ro: &[&Path]) -> Result<String, String> 
     );
     let _ = std::fs::create_dir_all(state_dir);
     add_path(state_dir, ACCESS_FS_ROUGHLY_READ | ACCESS_FS_ROUGHLY_WRITE)?;
+    for p in extra_rw {
+        let _ = std::fs::create_dir_all(p);
+        if p.exists() {
+            add_path(p, ACCESS_FS_ROUGHLY_READ | ACCESS_FS_ROUGHLY_WRITE)?;
+        }
+    }
     for p in extra_ro {
         if p.exists() {
             let _ = add_path(p, ACCESS_FS_ROUGHLY_READ);
         }
     }
+    // systemd notify socket path lives under /run
+    let _ = add_path(Path::new("/run"), ACCESS_FS_ROUGHLY_READ);
 
     // NO_NEW_PRIVS is required before restrict_self.
     let nnp = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
@@ -339,23 +360,73 @@ fn try_no_new_privs() -> Result<(), String> {
     Ok(())
 }
 
-/// Best-effort systemd watchdog ping (no-op if `NOTIFY_SOCKET` unset).
+/// Send `READY=1` to systemd (`Type=notify`). No-op if `NOTIFY_SOCKET` unset.
 pub fn sd_notify_ready() {
-    #[cfg(unix)]
-    {
-        if std::env::var_os("NOTIFY_SOCKET").is_some() {
-            info!("systemd notify: READY=1 (NOTIFY_SOCKET present)");
-        }
+    match sd_notify("READY=1\n") {
+        Ok(true) => info!("systemd notify: READY=1"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "systemd READY notify failed"),
     }
 }
 
-/// Watchdog kick placeholder for long-running loops.
+/// Send `WATCHDOG=1` (for `WatchdogSec=`). No-op if `NOTIFY_SOCKET` unset.
 pub fn sd_notify_watchdog() {
+    match sd_notify("WATCHDOG=1\n") {
+        Ok(true) => tracing::trace!("systemd notify: WATCHDOG=1"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "systemd WATCHDOG notify failed"),
+    }
+}
+
+/// Interval for watchdog pings from `WATCHDOG_USEC` (half the budget). `None` if unset/invalid.
+#[must_use]
+pub fn watchdog_interval() -> Option<std::time::Duration> {
+    let usec: u64 = std::env::var("WATCHDOG_USEC").ok()?.parse().ok()?;
+    if usec < 1_000 {
+        return None;
+    }
+    Some(std::time::Duration::from_micros(usec / 2))
+}
+
+/// Write a notify payload to `$NOTIFY_SOCKET`. Returns `Ok(false)` when unset.
+fn sd_notify(payload: &str) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
-        if std::env::var_os("NOTIFY_SOCKET").is_some() {
-            tracing::trace!("systemd notify: WATCHDOG=1");
+        use std::os::unix::net::UnixDatagram;
+
+        let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
+            return Ok(false);
+        };
+        let path = path.to_string_lossy();
+        let sock = UnixDatagram::unbound()?;
+        let _ = sock.set_nonblocking(true);
+        if let Some(name) = path.strip_prefix('@') {
+            // Abstract namespace (systemd often uses @/org/freedesktop/systemd1/notify/…)
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::linux::net::SocketAddrExt;
+                use std::os::unix::net::SocketAddr;
+                let addr = SocketAddr::from_abstract_name(name.as_bytes())
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+                sock.connect_addr(&addr)?;
+                sock.send(payload.as_bytes())?;
+                return Ok(true);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = name;
+                return Ok(false);
+            }
+        } else {
+            sock.connect(path.as_ref())?;
+            sock.send(payload.as_bytes())?;
+            return Ok(true);
         }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = payload;
+        Ok(false)
     }
 }
 
@@ -387,7 +458,7 @@ mod tests {
             landlock: "off".into(),
             seccomp: "off".into(),
         };
-        let r = apply_sandbox(&h, Path::new("."), &[]).unwrap();
+        let r = apply_sandbox(&h, Path::new("."), &[], &[]).unwrap();
         assert_eq!(r, SandboxResult::Disabled);
     }
 
@@ -395,7 +466,7 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     fn sandbox_auto_skips_non_linux() {
         let h = HardeningConfig::default();
-        let r = apply_sandbox(&h, Path::new("."), &[]).unwrap();
+        let r = apply_sandbox(&h, Path::new("."), &[], &[]).unwrap();
         assert!(matches!(r, SandboxResult::Skipped { .. }));
     }
 
@@ -406,6 +477,6 @@ mod tests {
             landlock: "required".into(),
             seccomp: "auto".into(),
         };
-        assert!(apply_sandbox(&h, Path::new("."), &[]).is_err());
+        assert!(apply_sandbox(&h, Path::new("."), &[], &[]).is_err());
     }
 }

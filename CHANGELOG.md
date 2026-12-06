@@ -5,6 +5,15 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] – 2026-12-06
+
+### Fixed
+
+- **systemd `Type=notify`:** actually send `READY=1` / `WATCHDOG=1` on
+  `$NOTIFY_SOCKET` (previously only logged). Stops hung `systemctl start/restart`.
+- **Landlock + admin socket:** allow `admin_socket` parent (e.g. `/run/sedat`)
+  as RW and chown it before privilege drop; allow `/run` read for notify.
+
 ## [0.2.2] – 2026-12-06
 
 ### Added
