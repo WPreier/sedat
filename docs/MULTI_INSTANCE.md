@@ -124,9 +124,10 @@ In `/etc/sedat/instances/lab.toml` mindestens:
 
 ```toml
 [server]
-listen = "0.0.0.0:82"                 # oder listen="" und nur TLS
-listen_tls = "0.0.0.0:8443"
-http_redirect_listen = ""             # leer = aus
+listen = "0.0.0.0:82"
+listen_tls = "0.0.0.0:8443"           # greift erst bei tls/acme enabled
+# Validierung verlangt eine Adresse; Redirect startet nur bei TLS/ACME:
+http_redirect_listen = "127.0.0.1:8082"
 state_dir = "/var/lib/sedat/lab"
 admin_socket = "/run/sedat/lab.sock"
 metrics_listen = "127.0.0.1:9091"
