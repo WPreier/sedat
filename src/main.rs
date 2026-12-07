@@ -1,7 +1,7 @@
 //! SeDat binary entrypoint.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Parser;
@@ -174,15 +174,37 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
     }
     {
+        // Ban-share secret/file may live outside state_dir (shared across instances).
+        let ban_share_secret = {
+            let f = cfg.limits.ban_share_secret_file.trim();
+            if f.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(f))
+            }
+        };
         let owned_ro: Vec<PathBuf> = [
             cfg.tls.cert_path.as_ref().map(PathBuf::from),
             cfg.tls.key_path.as_ref().map(PathBuf::from),
+            ban_share_secret,
         ]
         .into_iter()
         .flatten()
         .collect();
         let ro_refs: Vec<&std::path::Path> = owned_ro.iter().map(|p| p.as_path()).collect();
-        let rw_owned: Vec<PathBuf> = admin_parent.iter().cloned().collect();
+        let ban_share_parent = {
+            let p = cfg.limits.ban_share_path.trim();
+            if p.is_empty() {
+                None
+            } else {
+                Path::new(p).parent().map(PathBuf::from).filter(|x| !x.as_os_str().is_empty())
+            }
+        };
+        let rw_owned: Vec<PathBuf> = admin_parent
+            .iter()
+            .cloned()
+            .chain(ban_share_parent)
+            .collect();
         let rw_refs: Vec<&std::path::Path> = rw_owned.iter().map(|p| p.as_path()).collect();
         match hardening::apply_sandbox(
             &cfg.hardening,

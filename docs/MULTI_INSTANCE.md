@@ -162,3 +162,5 @@ Prometheus: zwei Scrape-Targets `127.0.0.1:9090` und `:9091` mit Label
   (ab Deploy-Dateien v0.2.5), sonst fehlt `/run/sedat` nach Privilege-Drop.
 - ACL-WARN bei admin socket war v0.2.3 (fehlendes `chmod` in seccomp) —
   ab **0.2.4+** behoben.
+- Ban-Share außerhalb von `state_dir/%i` braucht **0.2.6+** (Landlock erlaubt
+  Secret-Datei RO + Share-Parent RW).
