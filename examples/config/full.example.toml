@@ -117,10 +117,12 @@ rate_limit_per_ip = 100
 rate_limit_burst = 20
 # Nach N Rate-Limit-Treffern in Folge → Temp-Ban (0 = aus)
 ban_after_rate_limit_strikes = 20
-ban_duration_secs = 60
+# Fail2ban-ähnlich: nach N Angriffs-Denys (Smuggling, Header-Bomb, …) sperren
+ban_on_attack_strikes = 1           # 1 = sofort; 0 = aus
+ban_duration_secs = 60              # Auto-Unban TTL
 ban_extend_while_banned = true
 ban_extend_min_interval_secs = 1
-# Replica Ban-Share (leer = aus). Secret Pflicht wenn Path gesetzt.
+# Ban-Share über Prozesse/Hosts (leer = aus). Secret Pflicht wenn Path gesetzt.
 # ban_share_path = "/var/lib/sedat/shared_bans.json"
 # ban_share_secret = ""                         # besser Env/Datei
 # ban_share_secret_file = "/var/lib/sedat/ban_share.secret"

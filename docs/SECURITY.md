@@ -81,6 +81,7 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).
 - **Temporary IP ban (P10.3 / P11.1 / P12.2 / P12.6):** after `ban_after_rate_limit_strikes` consecutive denials (default 20), ban for `ban_duration_secs` (default 60) → **403** until expiry. Default **sliding**: hits while banned refresh TTL (`ban_extend_while_banned = true`). Set strikes to `0` to disable bans. Ban/extend/unban logged + optional JSONL (`ip_ban` / `ip_ban_extend` / `ip_unban`); admin `bans` / `unban <ip>` for ops clear (`admin_unban`). Optional **replica share** via HMAC JSON file (`ban_share_path` + secret; max expiry wins).
+- **Fail2ban-like attack ban (v0.2.5):** `ban_on_attack_strikes` (default **1**) bans after consecutive attack-class denials (smuggling, header bomb, path traversal, Host/SNI mismatch). Same TTL / extend / share / admin `unban` as rate bans. Multi-process naming: [MULTI_INSTANCE.md](MULTI_INSTANCE.md).
 - Caps: connections, request line, header count/size, body size.
 - Unknown Host: reject (default).
 

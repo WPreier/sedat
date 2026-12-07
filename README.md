@@ -40,6 +40,7 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | **ACME DNS-01 (Site & Wildcard)** | [docs/ACME_DNS01.md](docs/ACME_DNS01.md) · [ausführlich](docs/ACME_DNS01_AUSFUEHRLICH.md) |
 | **Post-Quantum (PQC)** | [docs/PQC.md](docs/PQC.md) · [ausführlich](docs/PQC_AUSFUEHRLICH.md) |
 | Operations | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
+| Multi-instance (ports) | [docs/MULTI_INSTANCE.md](docs/MULTI_INSTANCE.md) |
 | Config & Lifecycle | [docs/CONFIG.md](docs/CONFIG.md) |
 | Beispiel-TOML (vollständig) | [examples/config/full.example.toml](examples/config/full.example.toml) |
 | Dev-Setup (Linux/WSL/Docker) | [docs/DEV_SETUP.md](docs/DEV_SETUP.md) |

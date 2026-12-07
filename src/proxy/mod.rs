@@ -157,6 +157,7 @@ async fn write_early_http_deny(
         None,
         None,
     );
+    maybe_ban_on_attack(state, cfg, peer, rid.as_deref(), reason);
     warn!(
         request_id = rid.as_deref().unwrap_or("-"),
         %peer,
@@ -182,6 +183,53 @@ async fn write_early_http_deny(
     let _ = stream.write_all(resp.as_bytes()).await;
 }
 
+/// Reasons that count as attack-class for fail2ban-like IP bans.
+fn is_attack_deny_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "smuggling"
+            | "header_bomb"
+            | "path_traversal"
+            | "absolute_uri_host_mismatch"
+            | "sni_host_mismatch"
+    )
+}
+
+fn maybe_ban_on_attack(
+    state: &ProxyState,
+    cfg: &SedatConfig,
+    peer: SocketAddr,
+    rid: Option<&str>,
+    reason: &str,
+) {
+    if !is_attack_deny_reason(reason) {
+        return;
+    }
+    if let Some(life) = state.limiter.note_attack(peer.ip(), &cfg.limits) {
+        match life {
+            crate::limits::BanLifecycle::Applied {
+                duration_secs,
+                strikes,
+            } => {
+                warn!(
+                    request_id = rid.unwrap_or("-"),
+                    %peer,
+                    reason,
+                    duration_secs,
+                    strikes,
+                    "temporary IP ban applied (attack)"
+                );
+                state
+                    .audit
+                    .emit_ip_ban(&peer.to_string(), rid, duration_secs, strikes);
+            }
+            other => {
+                let _ = other;
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn deny_response(
     state: &ProxyState,
@@ -198,6 +246,7 @@ fn deny_response(
     state
         .audit
         .emit_proxy_deny(reason, status.as_u16(), &peer.to_string(), rid, host, path);
+    maybe_ban_on_attack(state, cfg, peer, rid, reason);
     finalize_client_response(html_response(status, body), cfg, rid, on_tls)
 }
 

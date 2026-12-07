@@ -1,10 +1,15 @@
 //! P10.10: validate deploy/sedat.service ships required cgroup / sandbox keys.
+//! Also checks multi-instance template sedat@.service (v0.2.5).
 
 use std::fs;
 use std::path::PathBuf;
 
 fn unit_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("deploy/sedat.service")
+}
+
+fn template_unit_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("deploy/sedat@.service")
 }
 
 #[test]
@@ -73,5 +78,30 @@ fn defaults_coherent_with_max_connections_budget() {
     assert!(
         tasks >= MAX_CONNECTIONS + 64,
         "TasksMax={tasks} too small for max_connections={MAX_CONNECTIONS}"
+    );
+}
+
+#[test]
+fn template_sedat_at_service_has_instance_config_and_shared_paths() {
+    let text = fs::read_to_string(template_unit_path()).expect("read deploy/sedat@.service");
+    for key in [
+        "Type=notify",
+        "WatchdogSec=",
+        "MemoryMax=",
+        "LimitNOFILE=",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "RuntimeDirectory=sedat",
+        "StateDirectory=sedat/%i",
+        "ReadWritePaths=/var/lib/sedat /run/sedat",
+    ] {
+        assert!(
+            text.contains(key),
+            "deploy/sedat@.service missing `{key}`"
+        );
+    }
+    assert!(
+        text.contains("--config /etc/sedat/instances/%i.toml"),
+        "template must require per-instance config path"
     );
 }

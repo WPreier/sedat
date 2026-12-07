@@ -80,11 +80,12 @@ request_timeout_secs = 30
 idle_timeout_secs = 60
 rate_limit_per_ip = 100
 rate_limit_burst = 20
-ban_after_rate_limit_strikes = 20   # 0 = disable temporary bans
-ban_duration_secs = 60
+ban_after_rate_limit_strikes = 20   # 0 = disable rate-limit→ban
+ban_on_attack_strikes = 1           # fail2ban-like: 1st attack deny → ban; 0 = off
+ban_duration_secs = 60              # auto-unban TTL (attack + rate-limit bans)
 ban_extend_while_banned = true      # slide TTL on hits while banned (P12.2)
 ban_extend_min_interval_secs = 1    # audit throttle for ip_ban_extend; 0 = every hit
-# ban_share_path = "./state/shared_bans.json"  # P12.6 replica share; empty = off
+# ban_share_path = "./state/shared_bans.json"  # P12.6 share across processes/hosts
 # ban_share_secret_file = "./state/ban_share.secret"  # or SEDAT_BAN_SHARE_SECRET
 # ban_share_poll_secs = 2
 

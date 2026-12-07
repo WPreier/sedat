@@ -460,11 +460,16 @@ pub struct LimitsConfig {
     #[serde(default = "default_burst")]
     pub rate_limit_burst: u32,
     /// After this many **consecutive** rate-limit denials, temporarily ban the IP.
-    /// `0` disables temporary bans (default **20**).
+    /// `0` disables rate-limit-triggered bans (default **20**).
     #[serde(default = "default_ban_strikes")]
     pub ban_after_rate_limit_strikes: u32,
+    /// After this many **consecutive attack-class** denials (smuggling, header
+    /// bomb, path traversal, Host/SNI tricks, …), temporarily ban the IP.
+    /// Default **1** (fail2ban-like: first attack → ban). `0` disables.
+    #[serde(default = "default_ban_on_attack_strikes")]
+    pub ban_on_attack_strikes: u32,
     /// Ban TTL in seconds once triggered (fail-closed until expiry). Default **60**.
-    /// Ignored when `ban_after_rate_limit_strikes = 0`.
+    /// Applies to rate-limit bans and attack bans. `0` disables applying bans.
     #[serde(default = "default_ban_duration")]
     pub ban_duration_secs: u64,
     /// When true (default), each request while banned refreshes TTL to
@@ -526,6 +531,9 @@ fn default_ban_strikes() -> u32 {
 fn default_ban_duration() -> u64 {
     60
 }
+fn default_ban_on_attack_strikes() -> u32 {
+    1
+}
 fn default_ban_extend_min_interval() -> u64 {
     1
 }
@@ -551,6 +559,7 @@ impl Default for LimitsConfig {
             rate_limit_per_ip: default_rate(),
             rate_limit_burst: default_burst(),
             ban_after_rate_limit_strikes: default_ban_strikes(),
+            ban_on_attack_strikes: default_ban_on_attack_strikes(),
             ban_duration_secs: default_ban_duration(),
             ban_extend_while_banned: true,
             ban_extend_min_interval_secs: default_ban_extend_min_interval(),

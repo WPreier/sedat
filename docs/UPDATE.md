@@ -38,6 +38,28 @@ cargo build --release
 # cargo build --release --features http3
 ```
 
+### Beispiel: `kmbhelp` (Prod-Lab, `192.168.36.55`)
+
+Clone unter `/opt/sedat`, Binary `/usr/local/bin/sedat`, Config
+`/etc/sedat/sedat.toml`. nginx hält dort **80/443**; SeDat nutzt Ausweichports
+(z. B. `:81`). Zwei Prozesse / Template-Unit: **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)**
+Abschnitt „Praxis: zwei Prozesse auf kmbhelp“.
+
+```bash
+ssh root@192.168.36.55        # Host kmbhelp.kmbcloud.at
+cd /opt/sedat
+git fetch origin && git checkout main && git pull --ff-only origin main
+cargo build --release
+sudo systemctl stop sedat
+sudo install -m 0755 target/release/sedat /usr/local/bin/sedat
+sudo install -m 0644 deploy/sedat.service deploy/sedat@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start sedat
+# optional zweite Instanz: systemctl enable --now sedat@lab
+sedat --version
+systemctl status sedat --no-pager
+```
+
 ### Beispiel: `bmdhelp` auf ppclmt2
 
 Account `bmdhelp`, Arbeitsbaum typisch unter `/var/lib/bmdhelp` (Clone von SeDat

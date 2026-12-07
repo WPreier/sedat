@@ -54,6 +54,7 @@ idle_timeout_secs = 60
 rate_limit_per_ip = 100
 rate_limit_burst = 20
 ban_after_rate_limit_strikes = 20
+ban_on_attack_strikes = 1           # fail2ban-like immediate ban on attack deny
 ban_duration_secs = 60
 ban_extend_while_banned = true
 ban_extend_min_interval_secs = 1

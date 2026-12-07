@@ -110,14 +110,19 @@ danach auf `user`/`group`. Sandbox: `[hardening] landlock/seccomp = "auto"`.
 
 ## systemd
 
-Unit: [`deploy/sedat.service`](../deploy/sedat.service).
+Units: [`deploy/sedat.service`](../deploy/sedat.service) (80+443) und optional
+[`deploy/sedat@.service`](../deploy/sedat@.service) für weitere Ports — siehe
+[MULTI_INSTANCE.md](MULTI_INSTANCE.md).
 
 ```bash
 sudo cp deploy/sedat.service /etc/systemd/system/
+# optional zweite+ Instanzen:
+sudo cp deploy/sedat@.service /etc/systemd/system/
 # ExecStart und Pfade prüfen (Default: /etc/sedat/sedat.toml, WorkingDirectory=/var/lib/sedat)
 sudo systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/sedat.service
 sudo systemctl enable --now sedat
+# sudo systemctl enable --now sedat@lab   # braucht /etc/sedat/instances/lab.toml
 systemctl status sedat --no-pager
 ```
 

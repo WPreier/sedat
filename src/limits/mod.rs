@@ -66,6 +66,8 @@ struct IpLimitState {
     bucket: TokenBucket,
     /// Consecutive rate-limit denials (reset on allow).
     strikes: u32,
+    /// Consecutive attack-class denials (smuggling, header bomb, …).
+    attack_strikes: u32,
     /// Absolute deadline while banned (`None` = not banned).
     banned_until: Option<Instant>,
     /// Last time an `Extended` audit was emitted (throttle).
@@ -262,6 +264,7 @@ impl Limiter {
             if now >= until {
                 st.banned_until = None;
                 st.strikes = 0;
+                st.attack_strikes = 0;
                 st.last_extend_audit = None;
                 lifecycle = Some(BanLifecycle::Expired);
             } else {
@@ -308,6 +311,7 @@ impl Limiter {
             st.last_extend_audit = None;
             let strikes = st.strikes;
             st.strikes = 0;
+            st.attack_strikes = 0;
             drop(st);
             self.publish_ban_share(ip, new_until);
             self.ban_hits_total.fetch_add(1, Ordering::Relaxed);
@@ -350,6 +354,7 @@ impl Limiter {
             if now >= until {
                 st.banned_until = None;
                 st.strikes = 0;
+                st.attack_strikes = 0;
                 st.last_extend_audit = None;
                 continue;
             }
@@ -368,6 +373,65 @@ impl Limiter {
         self.list_bans().len()
     }
 
+    /// Record an attack-class denial (smuggling, header bomb, …).
+    ///
+    /// When `ban_on_attack_strikes > 0` and enough consecutive attack strikes
+    /// accumulate, applies a temporary ban (`ban_duration_secs`) and publishes
+    /// to ban-share. Default strikes **1** = fail2ban-like immediate ban.
+    /// Returns lifecycle when a ban is newly applied (not when already banned).
+    pub fn note_attack(&self, ip: IpAddr, limits: &LimitsConfig) -> Option<BanLifecycle> {
+        self.maybe_pull_share();
+        let threshold = limits.ban_on_attack_strikes;
+        let ban_secs = limits.ban_duration_secs;
+        if threshold == 0 || ban_secs == 0 {
+            return None;
+        }
+
+        let rate = f64::from(limits.rate_limit_per_ip);
+        let burst = f64::from(limits.rate_limit_burst);
+        let entry = self
+            .ips
+            .entry(ip)
+            .or_insert_with(|| Mutex::new(IpLimitState::new(rate, burst)));
+        let mut st = entry.lock();
+        let now = Instant::now();
+
+        if let Some(until) = st.banned_until {
+            if now < until {
+                // Already banned: optionally slide TTL like check_rate.
+                if limits.ban_extend_while_banned {
+                    let new_until = now + Duration::from_secs(ban_secs);
+                    st.banned_until = Some(new_until);
+                    drop(st);
+                    self.publish_ban_share(ip, new_until);
+                }
+                return None;
+            }
+            st.banned_until = None;
+            st.strikes = 0;
+            st.attack_strikes = 0;
+            st.last_extend_audit = None;
+        }
+
+        st.attack_strikes = st.attack_strikes.saturating_add(1);
+        if st.attack_strikes < threshold {
+            return None;
+        }
+        let new_until = now + Duration::from_secs(ban_secs);
+        st.banned_until = Some(new_until);
+        st.last_extend_audit = None;
+        let strikes = st.attack_strikes;
+        st.attack_strikes = 0;
+        st.strikes = 0;
+        drop(st);
+        self.publish_ban_share(ip, new_until);
+        self.ban_hits_total.fetch_add(1, Ordering::Relaxed);
+        Some(BanLifecycle::Applied {
+            duration_secs: ban_secs,
+            strikes,
+        })
+    }
+
     /// Clear an active temporary ban. Returns `true` if the IP was banned.
     ///
     /// Also clears an already-expired ban marker; that still returns `false`
@@ -384,12 +448,14 @@ impl Limiter {
             Some(until) if now < until => {
                 st.banned_until = None;
                 st.strikes = 0;
+                st.attack_strikes = 0;
                 st.last_extend_audit = None;
                 true
             }
             Some(_) => {
                 st.banned_until = None;
                 st.strikes = 0;
+                st.attack_strikes = 0;
                 st.last_extend_audit = None;
                 false
             }
@@ -531,6 +597,7 @@ impl IpLimitState {
         Self {
             bucket: TokenBucket::new(rate, burst),
             strikes: 0,
+            attack_strikes: 0,
             banned_until: None,
             last_extend_audit: None,
         }
@@ -685,6 +752,43 @@ mod tests {
         assert_eq!(lim.check_rate(ip, &cfg).outcome, RateOutcome::Banned);
         assert_eq!(lim.ban_hits_total(), 1);
         assert_eq!(lim.rate_limited_total(), 1);
+    }
+
+    #[test]
+    fn attack_ban_on_first_strike_fail2ban_like() {
+        let cfg = LimitsConfig {
+            ban_on_attack_strikes: 1,
+            ban_duration_secs: 60,
+            ban_after_rate_limit_strikes: 0,
+            ..Default::default()
+        };
+        let lim = Limiter::new(cfg.clone());
+        let ip: IpAddr = "8.8.8.8".parse().unwrap();
+        let life = lim.note_attack(ip, &cfg);
+        assert!(matches!(
+            life,
+            Some(BanLifecycle::Applied {
+                duration_secs: 60,
+                strikes: 1
+            })
+        ));
+        assert!(lim.is_banned(ip));
+        // Second attack while banned: no new Applied
+        assert!(lim.note_attack(ip, &cfg).is_none());
+        assert!(lim.is_banned(ip));
+    }
+
+    #[test]
+    fn attack_ban_disabled_when_strikes_zero() {
+        let cfg = LimitsConfig {
+            ban_on_attack_strikes: 0,
+            ban_duration_secs: 60,
+            ..Default::default()
+        };
+        let lim = Limiter::new(cfg.clone());
+        let ip: IpAddr = "7.7.7.7".parse().unwrap();
+        assert!(lim.note_attack(ip, &cfg).is_none());
+        assert!(!lim.is_banned(ip));
     }
 
     #[test]

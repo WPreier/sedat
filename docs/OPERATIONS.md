@@ -172,6 +172,29 @@ echo bans    | socat - UNIX-CONNECT:/run/sedat/admin.sock
 echo selftest| socat - UNIX-CONNECT:/run/sedat/admin.sock
 ```
 
+## Multi-instance naming
+
+One process per extra port; **80+443** stay on canonical `sedat.service`.
+See **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)** (`sedat@8443`, paths, Prometheus,
+shared bans).
+
+## Attack bans (fail2ban-like)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `limits.ban_on_attack_strikes` | **1** | Ban after N consecutive *attack* denials (`0` = off) |
+| `limits.ban_duration_secs` | **60** | Auto-unban TTL (also used for rate-limit bans) |
+| `limits.ban_extend_while_banned` | **true** | Further hits while banned refresh TTL |
+| `limits.ban_share_path` + secret | empty / off | Sync bans across local processes **and** hosts (shared file + HMAC) |
+
+**Attack reasons** (trigger `note_attack`): `smuggling`, `header_bomb`,
+`path_traversal`, `absolute_uri_host_mismatch`, `sni_host_mismatch`.
+
+**Unban:** automatic when TTL expires; or manual
+`echo unban 203.0.113.50 | socat - UNIX-CONNECT:…/admin.sock` (propagates via
+ban-share tombstone). Rate-limit floods still use `ban_after_rate_limit_strikes`
+(default 20).
+
 ## Health / metrics
 
 - Admin commands `health` (liveness) / `ready` (readiness; `ERR not_ready` when
