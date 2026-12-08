@@ -19,7 +19,15 @@ limitations under the License.
 **Sovereign European Application Platform**: ein minimaler, hoch sicherer
 Reverse-Proxy in Rust.
 
-**License:** [Apache License 2.0](LICENSE) (SPDX: `Apache-2.0`) · [NOTICE](NOTICE) · [docs/LICENSE.md](docs/LICENSE.md)
+**Hersteller:** Ing. Wolfgang Preier · Penguin Power Communication ·
+Sportplatzgasse 3, 7441 Pilgersdorf, Austria · Tel. +43 664 8585826 ·
+<a href="mailto:preier@ppc.at">preier@ppc.at</a> · <https://ppc.at>  
+
+**Co-Autor:** Cursor (Auto / Composer)  
+
+**License:** [Apache License 2.0](LICENSE) (SPDX: `Apache-2.0`) · [NOTICE](NOTICE) ·
+[AUTHORS.md](AUTHORS.md) · [docs/IMPRESSUM.md](docs/IMPRESSUM.md) ·
+[docs/LICENSE.md](docs/LICENSE.md)
 
 Companion-Projekt: **[Seda](https://github.com/WPreier/seda)** (Static Memory Client).
 
@@ -55,6 +63,7 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | Thema | Link |
 |-------|------|
 | **Installation** | [docs/INSTALL.md](docs/INSTALL.md) |
+| **Impressum / Hersteller** | [docs/IMPRESSUM.md](docs/IMPRESSUM.md) · [AUTHORS.md](AUTHORS.md) |
 | **Update / Rollback** | [docs/UPDATE.md](docs/UPDATE.md) |
 | **ACME DNS-01 (Site & Wildcard)** | [docs/ACME_DNS01.md](docs/ACME_DNS01.md) · [ausführlich](docs/ACME_DNS01_AUSFUEHRLICH.md) |
 | **Post-Quantum (PQC)** | [docs/PQC.md](docs/PQC.md) · [ausführlich](docs/PQC_AUSFUEHRLICH.md) |

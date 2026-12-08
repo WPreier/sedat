@@ -14,6 +14,9 @@
 //! SeDat — Sovereign European Application Platform.
 //!
 //! High-security reverse-proxy edge; companion to [Seda](https://github.com/WPreier/seda).
+//!
+//! Manufacturer: Ing. Wolfgang Preier (Penguin Power Communication,
+//! <https://ppc.at>, <preier@ppc.at>). Co-author: Cursor (Auto / Composer).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]

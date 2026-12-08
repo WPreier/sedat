@@ -20,6 +20,16 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.14] – 2026-12-08
+
+### Added
+
+- **Manufacturer / authors:** Ing. Wolfgang Preier (Penguin Power Communication —
+  Sportplatzgasse 3, 7441 Pilgersdorf, +43 664 8585826, preier@ppc.at,
+  https://ppc.at) and co-author Cursor (Auto / Composer) in `AUTHORS.md`,
+  `NOTICE`, `docs/IMPRESSUM.md`, README, Cargo `authors`/`homepage`, and
+  install/license docs.
+
 ## [0.2.13] – 2026-12-08
 
 ### Changed

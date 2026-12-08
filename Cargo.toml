@@ -1,12 +1,17 @@
 [package]
 name = "sedat"
-version = "0.2.13"
+version = "0.2.14"
 edition = "2021"
 rust-version = "1.75"
 description = "Sovereign European Application Platform — high-security reverse proxy (companion to Seda)"
 license = "Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/WPreier/sedat"
+homepage = "https://ppc.at"
+authors = [
+    "Ing. Wolfgang Preier <preier@ppc.at>",
+    "Cursor (Auto / Composer) <https://cursor.com>",
+]
 keywords = ["proxy", "reverse-proxy", "tls", "acme", "security"]
 categories = ["network-programming", "web-programming"]
 

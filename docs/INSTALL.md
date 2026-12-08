@@ -22,8 +22,12 @@ Windows nativ ist nur Build/Test best-effort (kein Privilege-Drop / systemd /
 Landlock). Siehe [DEV_SETUP.md](DEV_SETUP.md).
 
 Verwandt: [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md) ·
-[CONFIG.md](CONFIG.md) · Beispiel
+[CONFIG.md](CONFIG.md) · [IMPRESSUM.md](IMPRESSUM.md) · Beispiel
 [examples/config/full.example.toml](../examples/config/full.example.toml).
+
+**Hersteller:** Ing. Wolfgang Preier, Penguin Power Communication,
+Sportplatzgasse 3, 7441 Pilgersdorf · +43 664 8585826 · preier@ppc.at ·
+https://ppc.at · Co-Autor: Cursor (Auto / Composer).
 
 ## Voraussetzungen
 
