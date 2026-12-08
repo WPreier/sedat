@@ -606,6 +606,42 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ));
                 }
             }
+            if let Some(0) = p.rate_limit_per_ip {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` rate_limit_per_ip must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
+            if let Some(0) = p.rate_limit_burst {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` rate_limit_burst must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
+            if p.upstream_health_fail_threshold == 0 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` upstream_health_fail_threshold must be > 0",
+                        p.prefix
+                    ),
+                ));
+            }
+            if p.upstream_health_recover_threshold == 0 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` upstream_health_recover_threshold must be > 0",
+                        p.prefix
+                    ),
+                ));
+            }
         }
     }
 

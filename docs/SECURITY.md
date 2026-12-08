@@ -85,6 +85,10 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 **Upstream pools (v0.2.10):** `upstreams` + `upstream_policy` (`first`/`rr`/`random`); shared pin allowlist. Health probes skip down members (all down → **503**). Retries only for allowlisted methods on connect/IO/timeout/TLS and upstream 502/503/504 before any client body bytes.
 
+**Per-route rate limit (v0.2.11):** optional `rate_limit_per_ip` / `rate_limit_burst` on a path (after global `[limits]`). Own bucket per `host+prefix+IP`; **429** (`route_rate_limit`), no separate ban strikes.
+
+**Passive upstream health (v0.2.11):** real forward outcomes (connect/IO/timeout/TLS/gateway) feed the same member state as active probes (`upstream_health_passive`, default on; fail/recover thresholds).
+
 ## Rate limits & hygiene
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).

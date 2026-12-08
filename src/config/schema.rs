@@ -349,6 +349,24 @@ pub struct PathRoute {
     /// Denylist is checked first; then allowlist if set.
     #[serde(default)]
     pub client_denylist: Vec<String>,
+    /// Optional per-route token-bucket rate (req/s per IP). `None` → no extra
+    /// route bucket (global `[limits].rate_limit_per_ip` still applies).
+    #[serde(default)]
+    pub rate_limit_per_ip: Option<u32>,
+    /// Optional per-route burst. When rate is set and this is `None`, uses
+    /// `[limits].rate_limit_burst`.
+    #[serde(default)]
+    pub rate_limit_burst: Option<u32>,
+    /// Observe real forward outcomes and mark pool members up/down (passive).
+    /// Default **true**. Combined with active probes when interval > 0.
+    #[serde(default = "default_upstream_health_passive")]
+    pub upstream_health_passive: bool,
+    /// Consecutive transport failures before marking a member down (passive).
+    #[serde(default = "default_upstream_health_fail_threshold")]
+    pub upstream_health_fail_threshold: u32,
+    /// Consecutive successes before marking a member up again (passive).
+    #[serde(default = "default_upstream_health_recover_threshold")]
+    pub upstream_health_recover_threshold: u32,
 }
 
 fn default_upstream_dns_refresh() -> u64 {
@@ -369,6 +387,18 @@ fn default_upstream_health_path() -> String {
 
 fn default_upstream_health_timeout() -> u64 {
     2
+}
+
+fn default_upstream_health_passive() -> bool {
+    true
+}
+
+fn default_upstream_health_fail_threshold() -> u32 {
+    3
+}
+
+fn default_upstream_health_recover_threshold() -> u32 {
+    1
 }
 
 impl Default for PathRoute {
@@ -398,6 +428,11 @@ impl Default for PathRoute {
             response_idle_timeout_secs: None,
             client_allowlist: vec![],
             client_denylist: vec![],
+            rate_limit_per_ip: None,
+            rate_limit_burst: None,
+            upstream_health_passive: default_upstream_health_passive(),
+            upstream_health_fail_threshold: default_upstream_health_fail_threshold(),
+            upstream_health_recover_threshold: default_upstream_health_recover_threshold(),
         }
     }
 }

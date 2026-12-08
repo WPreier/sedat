@@ -34,6 +34,10 @@ struct MemberState {
     last_fail: AtomicU64,
     /// Process-relative monotonic millis of last status change (best-effort).
     changed_ms: AtomicU64,
+    /// Consecutive transport failures (passive).
+    fail_streak: AtomicUsize,
+    /// Consecutive successes while down (passive recover).
+    ok_streak: AtomicUsize,
 }
 
 impl MemberState {
@@ -43,6 +47,8 @@ impl MemberState {
             last_ok: AtomicU64::new(0),
             last_fail: AtomicU64::new(0),
             changed_ms: AtomicU64::new(0),
+            fail_streak: AtomicUsize::new(0),
+            ok_streak: AtomicUsize::new(0),
         }
     }
 }
@@ -80,6 +86,49 @@ impl UpstreamHealth {
         self.mark(upstream, up);
     }
 
+    /// Passive observation from a real forward attempt.
+    ///
+    /// `fail_threshold` consecutive failures → down; `recover_threshold`
+    /// consecutive successes while down → up. Active probes still call [`Self::set_up`].
+    pub fn observe(
+        &self,
+        upstream: &str,
+        ok: bool,
+        fail_threshold: u32,
+        recover_threshold: u32,
+    ) {
+        let fail_need = fail_threshold.max(1) as usize;
+        let recover_need = recover_threshold.max(1) as usize;
+        let entry = self
+            .members
+            .entry(upstream.to_string())
+            .or_insert_with(MemberState::new_up);
+        let now = instant_ms();
+        if ok {
+            entry.last_ok.store(now, Ordering::Relaxed);
+            entry.fail_streak.store(0, Ordering::Relaxed);
+            let was_up = entry.up.load(Ordering::Relaxed);
+            if was_up {
+                entry.ok_streak.store(0, Ordering::Relaxed);
+                return;
+            }
+            let streak = entry.ok_streak.fetch_add(1, Ordering::Relaxed) + 1;
+            if streak >= recover_need {
+                entry.ok_streak.store(0, Ordering::Relaxed);
+                drop(entry);
+                self.mark(upstream, true);
+            }
+        } else {
+            entry.last_fail.store(now, Ordering::Relaxed);
+            entry.ok_streak.store(0, Ordering::Relaxed);
+            let streak = entry.fail_streak.fetch_add(1, Ordering::Relaxed) + 1;
+            if streak >= fail_need && entry.up.load(Ordering::Relaxed) {
+                drop(entry);
+                self.mark(upstream, false);
+            }
+        }
+    }
+
     fn ensure_member(&self, upstream: &str) {
         self.members
             .entry(upstream.to_string())
@@ -96,8 +145,11 @@ impl UpstreamHealth {
         let now = instant_ms();
         if ok {
             entry.last_ok.store(now, Ordering::Relaxed);
+            entry.fail_streak.store(0, Ordering::Relaxed);
+            entry.ok_streak.store(0, Ordering::Relaxed);
         } else {
             entry.last_fail.store(now, Ordering::Relaxed);
+            entry.ok_streak.store(0, Ordering::Relaxed);
         }
         if was != ok {
             entry.changed_ms.store(now, Ordering::Relaxed);
@@ -143,15 +195,21 @@ pub fn route_key(route: &RouteMatch) -> String {
     format!("{}\0{}", route.host, route.prefix)
 }
 
+/// Whether this route gates selection on health (active probe and/or passive).
+#[must_use]
+pub fn health_gating(route: &RouteMatch) -> bool {
+    route.upstream_health_interval_secs > 0 || route.upstream_health_passive
+}
+
 /// Ordered attempt list: healthy members first (policy order); empty if all down
-/// and health probing is enabled for the route.
+/// and health gating is enabled for the route.
 #[must_use]
 pub fn ordered_attempts(route: &RouteMatch, health: &UpstreamHealth) -> Result<Vec<String>, ()> {
     let members = pool_members(route);
     if members.is_empty() {
         return Err(());
     }
-    let health_on = route.upstream_health_interval_secs > 0;
+    let health_on = health_gating(route);
     let healthy: Vec<String> = members
         .iter()
         .filter(|m| health.is_up(m))
@@ -388,6 +446,11 @@ mod tests {
             retry_max: 0,
             retry_backoff_ms: 0,
             retry_methods: vec![],
+            rate_limit_per_ip: None,
+            rate_limit_burst: None,
+            upstream_health_passive: false,
+            upstream_health_fail_threshold: 3,
+            upstream_health_recover_threshold: 1,
         }
     }
 
@@ -418,6 +481,27 @@ mod tests {
         r.upstream_health_interval_secs = 5;
         let a = ordered_attempts(&r, &h).unwrap();
         assert_eq!(a, vec!["http://b".to_string()]);
+    }
+
+    #[test]
+    fn passive_observe_marks_down_and_recovers() {
+        let h = UpstreamHealth::new();
+        h.observe("http://a", false, 3, 1);
+        h.observe("http://a", false, 3, 1);
+        assert!(h.is_up("http://a"));
+        h.observe("http://a", false, 3, 1);
+        assert!(!h.is_up("http://a"));
+        h.observe("http://a", true, 3, 1);
+        assert!(h.is_up("http://a"));
+    }
+
+    #[test]
+    fn passive_gating_without_active_interval() {
+        let h = UpstreamHealth::new();
+        h.mark("http://a", false);
+        let mut r = route(vec!["http://a"], "first");
+        r.upstream_health_passive = true;
+        assert!(ordered_attempts(&r, &h).is_err());
     }
 
     #[test]

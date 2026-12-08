@@ -27,6 +27,7 @@ use crate::config::SecurityChange;
 /// Unknown reasons map to `"other"`.
 pub const PROXY_DENY_REASONS: &[&str] = &[
     "rate_limit",
+    "route_rate_limit",
     "ip_banned",
     "smuggling",
     "header_bomb",
@@ -37,11 +38,12 @@ pub const PROXY_DENY_REASONS: &[&str] = &[
     "unknown_host_or_path",
     "body_too_large",
     "upstream_ip_pin",
+    "upstream_all_down",
     "upstream_error",
     "other",
 ];
 
-const PROXY_DENY_REASON_COUNT: usize = 13;
+const PROXY_DENY_REASON_COUNT: usize = 15;
 
 const _: () = assert!(PROXY_DENY_REASONS.len() == PROXY_DENY_REASON_COUNT);
 

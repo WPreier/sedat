@@ -5,6 +5,20 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.11] – 2026-12-08
+
+### Added
+
+- **Per-route rate limit:** optional `rate_limit_per_ip` / `rate_limit_burst` on
+  a path (in addition to global `[limits]`). Bucket keyed by host+prefix+IP;
+  overflow → **429** (`route_rate_limit`). Does not create separate bans.
+- **Passive upstream health:** real forward outcomes (connect/IO/timeout/TLS and
+  abandoned 502/503/504) update pool member health when
+  `upstream_health_passive` is true (default). Thresholds:
+  `upstream_health_fail_threshold` (default 3) /
+  `upstream_health_recover_threshold` (default 1). Works with or without active
+  probes; all members down still → **503**.
+
 ## [0.2.10] – 2026-12-08
 
 ### Added

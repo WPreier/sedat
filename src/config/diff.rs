@@ -397,6 +397,18 @@ fn route_summary(cfg: &SedatConfig) -> String {
                     p.retry_max, p.retry_backoff_ms
                 ));
             }
+            if let Some(r) = p.rate_limit_per_ip {
+                lim.push_str(&format!(" r_rate={r}"));
+            }
+            if let Some(b) = p.rate_limit_burst {
+                lim.push_str(&format!(" r_burst={b}"));
+            }
+            if p.upstream_health_passive {
+                lim.push_str(&format!(
+                    " passive={}/{}",
+                    p.upstream_health_fail_threshold, p.upstream_health_recover_threshold
+                ));
+            }
             parts.push(format!("{}{}→{}{}{}", h.host, p.prefix, pool, pin, lim));
         }
     }

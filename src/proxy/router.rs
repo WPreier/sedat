@@ -55,6 +55,16 @@ pub struct RouteMatch {
     pub retry_backoff_ms: u64,
     /// Methods allowed to retry (empty = GET, HEAD).
     pub retry_methods: Vec<String>,
+    /// Optional per-route rate (req/s); `None` = no route bucket.
+    pub rate_limit_per_ip: Option<u32>,
+    /// Optional per-route burst.
+    pub rate_limit_burst: Option<u32>,
+    /// Passive health from real forwards.
+    pub upstream_health_passive: bool,
+    /// Failures before marking down.
+    pub upstream_health_fail_threshold: u32,
+    /// Successes before marking up.
+    pub upstream_health_recover_threshold: u32,
 }
 
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
@@ -101,6 +111,11 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         retry_max: p.retry_max,
         retry_backoff_ms: p.retry_backoff_ms,
         retry_methods: p.retry_methods.clone(),
+        rate_limit_per_ip: p.rate_limit_per_ip,
+        rate_limit_burst: p.rate_limit_burst,
+        upstream_health_passive: p.upstream_health_passive,
+        upstream_health_fail_threshold: p.upstream_health_fail_threshold,
+        upstream_health_recover_threshold: p.upstream_health_recover_threshold,
     })
 }
 

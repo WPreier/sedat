@@ -24,6 +24,8 @@ pub struct Limiter {
     cfg: Mutex<LimitsConfig>,
     active: AtomicUsize,
     ips: DashMap<IpAddr, Mutex<IpLimitState>>,
+    /// Per-route buckets keyed by `host\\0prefix\\0ip` (no ban side-effects).
+    route_ips: DashMap<String, Mutex<TokenBucket>>,
     /// Optional file-backed replica ban share (P12.6); swapped on reload (P14.6).
     share: Mutex<Option<Arc<BanShareStore>>>,
     /// Requests denied by token-bucket rate limit (P17.4).
@@ -144,6 +146,7 @@ impl Limiter {
             cfg: Mutex::new(cfg),
             active: AtomicUsize::new(0),
             ips: DashMap::new(),
+            route_ips: DashMap::new(),
             share: Mutex::new(share),
             rate_limited_total: AtomicU64::new(0),
             ban_hits_total: AtomicU64::new(0),
@@ -329,6 +332,35 @@ impl Limiter {
         RateCheck {
             outcome: RateOutcome::RateLimited,
             lifecycle,
+        }
+    }
+
+    /// Per-route token bucket (no ban strikes). Key = `host\\0prefix`.
+    ///
+    /// Call only when the route sets `rate_limit_per_ip` and/or `rate_limit_burst`.
+    pub fn check_route_rate(
+        &self,
+        ip: IpAddr,
+        route_key: &str,
+        rate_per_ip: u32,
+        burst: u32,
+    ) -> RateOutcome {
+        let ip = crate::config::canonical_ip(ip);
+        let rate = f64::from(rate_per_ip.max(1));
+        let burst = f64::from(burst.max(1));
+        let key = format!("{route_key}\0{ip}");
+        let entry = self
+            .route_ips
+            .entry(key)
+            .or_insert_with(|| Mutex::new(TokenBucket::new(rate, burst)));
+        let mut bucket = entry.lock();
+        bucket.rate = rate;
+        bucket.burst = burst;
+        if bucket.try_take(1.0) {
+            RateOutcome::Allow
+        } else {
+            self.rate_limited_total.fetch_add(1, Ordering::Relaxed);
+            RateOutcome::RateLimited
         }
     }
 
@@ -659,6 +691,27 @@ impl Drop for ConnectionGuard {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn route_rate_limit_is_independent() {
+        let lim = Limiter::new(LimitsConfig {
+            rate_limit_per_ip: 100,
+            rate_limit_burst: 100,
+            ban_after_rate_limit_strikes: 0,
+            ..Default::default()
+        });
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        let key = "ex\0/api";
+        assert_eq!(lim.check_route_rate(ip, key, 1, 1), RateOutcome::Allow);
+        assert_eq!(
+            lim.check_route_rate(ip, key, 1, 1),
+            RateOutcome::RateLimited
+        );
+        assert_eq!(
+            lim.check_route_rate(ip, "ex\0/other", 1, 1),
+            RateOutcome::Allow
+        );
+    }
 
     #[test]
     fn rate_limit_burst() {

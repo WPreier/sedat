@@ -592,6 +592,69 @@ async fn pool_retries_next_member_on_connect_fail() {
 }
 
 #[tokio::test]
+async fn route_rate_limit_returns_429() {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = up.accept().await.unwrap();
+            let io = TokioIo::new(s);
+            tokio::spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(io, service_fn(mock_upstream))
+                    .await;
+            });
+        }
+    });
+
+    let mut cfg = test_config(&format!("http://{up_addr}"));
+    // Generous global; tight per-route.
+    cfg.limits.rate_limit_per_ip = 1000;
+    cfg.limits.rate_limit_burst = 1000;
+    cfg.limits.ban_after_rate_limit_strikes = 0;
+    cfg.routes.hosts[0].paths[0].rate_limit_per_ip = Some(1);
+    cfg.routes.hosts[0].paths[0].rate_limit_burst = Some(1);
+    let state = ProxyState::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let st = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = st.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    async fn once(addr: std::net::SocketAddr) -> StatusCode {
+        let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let io = TokioIo::new(stream);
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        let req = Request::builder()
+            .uri("/")
+            .header("host", "localhost")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        sender.send_request(req).await.unwrap().status()
+    }
+
+    assert_eq!(once(addr).await, StatusCode::OK);
+    assert_eq!(once(addr).await, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn all_upstreams_down_returns_503() {
     let dead_a = "http://127.0.0.1:1";
     let dead_b = "http://127.0.0.1:2";

@@ -200,6 +200,25 @@ client_denylist = ["10.0.0.1"]                     # empty = none
 Only **IP/CIDR** (no hostnames). Order: denylist → allowlist. Denied clients get
 **403** (`client_net_deny`); this does **not** count as an attack ban strike.
 
+## Per-route rate limit (v0.2.11)
+
+Optional on a path (after global `[limits]`):
+
+```toml
+rate_limit_per_ip = 10
+rate_limit_burst = 5
+```
+
+Own token bucket per `host + prefix + client IP`. Exceeded → **429**
+(`route_rate_limit`). Does **not** feed global ban strikes.
+
+## Passive upstream health (v0.2.11)
+
+Default **on** (`upstream_health_passive = true`). Each real forward that
+connects/times out/TLS-fails or sees abandoned 502/503/504 updates member
+health (fail threshold default **3**, recover **1**). Active probes (S-04)
+still apply when `upstream_health_interval_secs > 0`.
+
 ## Per-route limits (S-01 / S-02)
 
 Optional on each `[[routes.hosts.paths]]` (omit = use `[limits]`):

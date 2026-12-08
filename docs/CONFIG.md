@@ -68,6 +68,13 @@ upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 # retry_max = 2
 # retry_backoff_ms = 50
 # retry_methods = ["GET", "HEAD"]
+# Per-Route Rate-Limit (zusätzlich zum globalen [limits]-Bucket):
+# rate_limit_per_ip = 10
+# rate_limit_burst = 5
+# Passive Health (Default an): echte Forward-Ergebnisse → Member up/down
+# upstream_health_passive = true
+# upstream_health_fail_threshold = 3
+# upstream_health_recover_threshold = 1
 # upstream_mtls_cert = "./certs/client.crt"   # optional mTLS (both cert+key)
 # upstream_mtls_key  = "./certs/client.key"
 # upstream_mtls_ca   = "./certs/upstream-ca.crt"  # empty = webpki roots

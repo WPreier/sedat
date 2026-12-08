@@ -583,6 +583,35 @@ where
         ));
     }
 
+    // Optional per-route token bucket (after match; global limit already applied).
+    if route.rate_limit_per_ip.is_some() || route.rate_limit_burst.is_some() {
+        let rate = route
+            .rate_limit_per_ip
+            .unwrap_or(cfg.limits.rate_limit_per_ip);
+        let burst = route
+            .rate_limit_burst
+            .unwrap_or(cfg.limits.rate_limit_burst);
+        let route_key = format!("{}\0{}", route.host, route.prefix);
+        if state
+            .limiter
+            .check_route_rate(peer.ip(), &route_key, rate, burst)
+            == RateOutcome::RateLimited
+        {
+            return Ok(deny_response(
+                &state,
+                &cfg,
+                peer,
+                rid_ref,
+                "route_rate_limit",
+                StatusCode::TOO_MANY_REQUESTS,
+                "<h1>429 Too Many Requests</h1><p>Route rate limit</p>",
+                Some(&host),
+                Some(&path),
+                on_tls,
+            ));
+        }
+    }
+
     let rid_fwd = rid
         .as_deref()
         .map(|id| (cfg.logging.request_id_header.as_str(), id));

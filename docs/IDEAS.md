@@ -80,6 +80,8 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | **Client net filter per route (S-06)** | `client_allowlist` / `client_denylist` (IP/CIDR) | **done** v0.2.8 |
 | **Kap. 28 stream/IP/H3/tests** | canonical IP, response body/idle, H3 route max, 403/504 tests | **done** v0.2.9 |
 | Upstream pools / health / retry (S-03–S-05) | multi-upstream + probe + idempotent retry | **done** v0.2.10 |
+| Per-route rate limit | path `rate_limit_per_ip` / `burst` | **done** v0.2.11 |
+| Passive upstream health | observe real forwards → member up/down | **done** v0.2.11 |
 | Cross-host counters beyond ban-share (S-07) | stay with file bans + Prometheus | won't do in-process |
 | Upstream pin: Hostname-Literal + periodisches Re-Resolve | Pin by name + refresh DNS on interval | **done P12.5** |
 | Request-ID on all early deny paths | Close remaining gaps (pre-hyper 400/431) | **done P11.2** |

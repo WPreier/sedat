@@ -184,8 +184,12 @@ where
             )
             .await
             {
-                Ok(resp) => return Ok(resp),
+                Ok(resp) => {
+                    note_passive_success(route, health, upstream_url);
+                    return Ok(resp);
+                }
                 Err(e) => {
+                    note_passive_error(route, health, upstream_url, &e);
                     last_err = e;
                     if attempt + 1 >= tries || !is_retryable_proxy_error(&last_err) {
                         return Err(last_err);
@@ -203,7 +207,7 @@ where
         Err(last_err)
     } else {
         let upstream_url = ordered.first().map(String::as_str).unwrap_or(&route.upstream);
-        forward_once(
+        match forward_once(
             &parts,
             body,
             &forward_path,
@@ -222,7 +226,57 @@ where
             false,
         )
         .await
+        {
+            Ok(resp) => {
+                note_passive_success(route, health, upstream_url);
+                Ok(resp)
+            }
+            Err(e) => {
+                note_passive_error(route, health, upstream_url, &e);
+                Err(e)
+            }
+        }
     }
+}
+
+fn is_passive_failure(e: &ProxyError) -> bool {
+    matches!(
+        e,
+        ProxyError::Io(_)
+            | ProxyError::Hyper(_)
+            | ProxyError::Timeout
+            | ProxyError::Tls(_)
+            | ProxyError::UpstreamGateway(_)
+    )
+}
+
+fn note_passive_success(route: &RouteMatch, health: &UpstreamHealth, upstream: &str) {
+    if !route.upstream_health_passive {
+        return;
+    }
+    health.observe(
+        upstream,
+        true,
+        route.upstream_health_fail_threshold,
+        route.upstream_health_recover_threshold,
+    );
+}
+
+fn note_passive_error(
+    route: &RouteMatch,
+    health: &UpstreamHealth,
+    upstream: &str,
+    err: &ProxyError,
+) {
+    if !route.upstream_health_passive || !is_passive_failure(err) {
+        return;
+    }
+    health.observe(
+        upstream,
+        false,
+        route.upstream_health_fail_threshold,
+        route.upstream_health_recover_threshold,
+    );
 }
 
 fn is_retryable_proxy_error(e: &ProxyError) -> bool {
