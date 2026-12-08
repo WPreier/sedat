@@ -79,7 +79,9 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 **Per-route limits (v0.2.7):** optional `max_body_bytes`, `request_timeout_secs`, `response_timeout_secs` on a path (omit = `[limits]`). Timeouts → **504**.
 
-**Per-route client net filter (v0.2.8):** `client_allowlist` / `client_denylist` (IP/CIDR). Deny first; non-empty allow without match → **403**. Not an attack-ban trigger.
+**Per-route client net filter (v0.2.8):** `client_allowlist` / `client_denylist` (IP/CIDR). Deny first; non-empty allow without match → **403**. Not an attack-ban trigger. IPv4-mapped IPv6 peers are canonicalized (v0.2.9).
+
+**Streaming (v0.2.9):** `max_response_body_bytes = 0` disables the response size cap; `response_idle_timeout_secs` bounds idle gaps on upstream body reads.
 
 ## Rate limits & hygiene
 

@@ -99,6 +99,8 @@ upstream = "http://10.0.0.21:8080"
 # Client-Netzfilter (nur IP/CIDR; Deny vor Allow):
 # client_allowlist = ["10.0.0.0/8"]
 # client_denylist = ["10.66.0.1"]
+# max_response_body_bytes = 0        # SSE / Event-Stream unbegrenzt
+# response_idle_timeout_secs = 60
 
 # ─── PROXY Protocol ─────────────────────────────────────────────────────────
 [proxy_protocol]

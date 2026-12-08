@@ -178,6 +178,15 @@ One process per extra port; **80+443** stay on canonical `sedat.service`.
 See **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)** (`sedat@8443`, paths, Prometheus,
 shared bans).
 
+## Streaming responses (Kap. 28)
+
+| Knob | Meaning |
+|------|---------|
+| `max_response_body_bytes` | Cap upstream **response** body; omit = request `max_body_bytes`; **`0` = unlimited** (SSE) |
+| `response_idle_timeout_secs` | Max gap between response reads; omit = `[limits].idle_timeout_secs` |
+
+IPv4 bans/filters match peers on `[::]` listeners via `to_canonical()` (`::ffff:a.b.c.d` → IPv4).
+
 ## Per-route client net filter (S-06)
 
 Optional on each path:

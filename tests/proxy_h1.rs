@@ -424,3 +424,106 @@ async fn oversize_body_fail_closed_413() {
     let resp = sender.send_request(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn client_denylist_returns_403() {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = up.accept().await.unwrap();
+            let io = TokioIo::new(s);
+            tokio::spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(io, service_fn(mock_upstream))
+                    .await;
+            });
+        }
+    });
+
+    let mut cfg = test_config(&format!("http://{up_addr}"));
+    cfg.routes.hosts[0].paths[0].client_denylist = vec!["127.0.0.1".into()];
+    let state = ProxyState::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let st = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = st.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .uri("/")
+        .header("host", "localhost")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn upstream_timeout_returns_504() {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    // Accept then hang — never send HTTP response.
+    tokio::spawn(async move {
+        loop {
+            let (_s, _) = up.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    });
+
+    let mut cfg = test_config(&format!("http://{up_addr}"));
+    cfg.routes.hosts[0].paths[0].request_timeout_secs = Some(1);
+    cfg.routes.hosts[0].paths[0].response_timeout_secs = Some(1);
+    let state = ProxyState::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let st = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = st.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .uri("/")
+        .header("host", "localhost")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+}

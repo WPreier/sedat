@@ -304,6 +304,14 @@ pub struct PathRoute {
     /// value for slow/large downloads without raising the global request budget.
     #[serde(default)]
     pub response_timeout_secs: Option<u64>,
+    /// Optional response-body cap (bytes). `None` → same as effective
+    /// `max_body_bytes`. `Some(0)` → **unlimited** (SSE / long event streams).
+    #[serde(default)]
+    pub max_response_body_bytes: Option<usize>,
+    /// Optional idle timeout between upstream response reads (secs).
+    /// `None` → `[limits].idle_timeout_secs`. Stops hung streams.
+    #[serde(default)]
+    pub response_idle_timeout_secs: Option<u64>,
     /// Optional client IP/CIDR allowlist for this route (empty = all clients).
     /// When non-empty, peer must match (after denylist). Fail-closed.
     #[serde(default)]
@@ -332,6 +340,8 @@ impl Default for PathRoute {
             max_body_bytes: None,
             request_timeout_secs: None,
             response_timeout_secs: None,
+            max_response_body_bytes: None,
+            response_idle_timeout_secs: None,
             client_allowlist: vec![],
             client_denylist: vec![],
         }

@@ -582,6 +582,11 @@ where
     let max_body = route
         .max_body_bytes
         .unwrap_or_else(|| state.limiter.max_body_bytes());
+    let max_response_body = match route.max_response_body_bytes {
+        None => max_body,
+        Some(0) => usize::MAX,
+        Some(n) => n,
+    };
     let request_timeout = std::time::Duration::from_secs(
         route
             .request_timeout_secs
@@ -592,6 +597,11 @@ where
             .response_timeout_secs
             .unwrap_or_else(|| request_timeout.as_secs()),
     );
+    let response_idle = std::time::Duration::from_secs(
+        route
+            .response_idle_timeout_secs
+            .unwrap_or_else(|| state.limiter.idle_timeout().as_secs().max(1)),
+    );
 
     let proxied = tokio::time::timeout(
         request_timeout,
@@ -601,7 +611,9 @@ where
             &route,
             &cfg.proxy_protocol,
             max_body,
+            max_response_body,
             response_timeout,
+            response_idle,
             rid_fwd,
             &state.dns_cache,
         ),
@@ -698,7 +710,7 @@ fn hostname_only(hostport: &str) -> &str {
 }
 
 /// Effective request host for routing: `Host` header, else HTTP/2 `:authority`.
-fn request_hostname<B>(req: &Request<B>) -> String {
+pub(crate) fn request_hostname<B>(req: &Request<B>) -> String {
     if let Some(h) = req
         .headers()
         .get(hyper::header::HOST)

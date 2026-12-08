@@ -99,7 +99,9 @@ pub async fn proxy_request<B>(
     route: &RouteMatch,
     pp: &ProxyProtocolConfig,
     max_body: usize,
+    max_response_body: usize,
     response_timeout: Duration,
+    response_idle: Duration,
     request_id: RequestIdFwd<'_>,
     dns_cache: &DnsCache,
 ) -> Result<Response<ForwardBody>, ProxyError>
@@ -179,7 +181,9 @@ where
             &authority,
             body,
             max_body,
+            max_response_body,
             response_timeout,
+            response_idle,
             request_id,
         )
         .await
@@ -204,7 +208,9 @@ where
             &authority,
             body,
             max_body,
+            max_response_body,
             response_timeout,
+            response_idle,
             request_id,
         )
         .await
@@ -464,27 +470,47 @@ impl<S: AsyncRead + Unpin> BodyBuf<S> {
     }
 }
 
+fn response_oversize(seen: usize, add: usize, max_body: usize) -> bool {
+    max_body != usize::MAX && seen.saturating_add(add) > max_body
+}
+
+async fn idle_read<T, E, F>(idle: Duration, fut: F) -> std::io::Result<T>
+where
+    F: std::future::Future<Output = Result<T, E>>,
+    E: Into<std::io::Error>,
+{
+    match tokio::time::timeout(idle, fut).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.into()),
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "upstream response idle timeout",
+        )),
+    }
+}
+
 async fn pump_response_body<S: AsyncRead + Unpin + Send + 'static>(
     stream: S,
     leftover: Bytes,
     mode: UpstreamBodyMode,
     max_body: usize,
+    idle: Duration,
     tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) {
     let mut br = BodyBuf::new(stream, leftover);
     match mode {
         UpstreamBodyMode::Chunked => {
-            if let Err(e) = pump_chunked_body(&mut br, max_body, &tx).await {
+            if let Err(e) = pump_chunked_body(&mut br, max_body, idle, &tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
         UpstreamBodyMode::ContentLength(cl) => {
-            if let Err(e) = pump_content_length_body(&mut br, cl, max_body, &tx).await {
+            if let Err(e) = pump_content_length_body(&mut br, cl, max_body, idle, &tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
         UpstreamBodyMode::UntilEof => {
-            if let Err(e) = pump_until_eof_body(&mut br, max_body, &tx).await {
+            if let Err(e) = pump_until_eof_body(&mut br, max_body, idle, &tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
@@ -494,30 +520,31 @@ async fn pump_response_body<S: AsyncRead + Unpin + Send + 'static>(
 async fn pump_chunked_body<S: AsyncRead + Unpin>(
     br: &mut BodyBuf<S>,
     max_body: usize,
+    idle: Duration,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) -> std::io::Result<()> {
     let mut seen = 0usize;
     loop {
-        let size_line = br.read_until_crlf().await?;
+        let size_line = idle_read(idle, br.read_until_crlf()).await?;
         let size = parse_chunk_size_line(&size_line)?;
         if size == 0 {
             // Trailers: read header lines until empty line.
             loop {
-                let trailer = br.read_until_crlf().await?;
+                let trailer = idle_read(idle, br.read_until_crlf()).await?;
                 if trailer.is_empty() {
                     break;
                 }
             }
             return Ok(());
         }
-        if seen.saturating_add(size) > max_body {
+        if response_oversize(seen, size, max_body) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "response body exceeds limit",
             ));
         }
-        let data = br.read_exact(size).await?;
-        let crlf = br.read_exact(2).await?;
+        let data = idle_read(idle, br.read_exact(size)).await?;
+        let crlf = idle_read(idle, br.read_exact(2)).await?;
         if crlf.as_ref() != b"\r\n" {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -535,9 +562,10 @@ async fn pump_content_length_body<S: AsyncRead + Unpin>(
     br: &mut BodyBuf<S>,
     content_length: usize,
     max_body: usize,
+    idle: Duration,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) -> std::io::Result<()> {
-    if content_length > max_body {
+    if response_oversize(0, content_length, max_body) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "response body exceeds limit",
@@ -546,7 +574,7 @@ async fn pump_content_length_body<S: AsyncRead + Unpin>(
     let mut seen = 0usize;
     while seen < content_length {
         let want = (content_length - seen).min(16 * 1024);
-        let Some(chunk) = br.read_some(want).await? else {
+        let Some(chunk) = idle_read(idle, br.read_some(want)).await? else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "eof before Content-Length",
@@ -563,14 +591,15 @@ async fn pump_content_length_body<S: AsyncRead + Unpin>(
 async fn pump_until_eof_body<S: AsyncRead + Unpin>(
     br: &mut BodyBuf<S>,
     max_body: usize,
+    idle: Duration,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) -> std::io::Result<()> {
     let mut seen = 0usize;
     loop {
-        let Some(chunk) = br.read_some(16 * 1024).await? else {
+        let Some(chunk) = idle_read(idle, br.read_some(16 * 1024)).await? else {
             return Ok(());
         };
-        if seen.saturating_add(chunk.len()) > max_body {
+        if response_oversize(seen, chunk.len(), max_body) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "response body exceeds limit",
@@ -590,7 +619,9 @@ async fn exchange_http<S, B>(
     authority: &http::uri::Authority,
     body: B,
     max_body: usize,
+    max_response_body: usize,
     response_timeout: Duration,
+    response_idle: Duration,
     request_id: RequestIdFwd<'_>,
 ) -> Result<Response<ForwardBody>, ProxyError>
 where
@@ -623,17 +654,24 @@ where
     let (code, headers, mode) = parse_status_and_headers(&header_bytes)?;
 
     if let UpstreamBodyMode::ContentLength(cl) = mode {
-        if cl > max_body {
+        if response_oversize(0, cl, max_response_body) {
             return Err(ProxyError::BodyTooLarge);
         }
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        // On timeout the pump future (and `tx`) is dropped → client sees truncated body.
+        // Overall response_timeout still caps the whole pump; idle caps gaps.
         let _ = tokio::time::timeout(
             response_timeout,
-            pump_response_body(stream, leftover, mode, max_body, tx),
+            pump_response_body(
+                stream,
+                leftover,
+                mode,
+                max_response_body,
+                response_idle,
+                tx,
+            ),
         )
         .await;
     });
@@ -759,6 +797,8 @@ mod tests {
             &"example".parse().unwrap(),
             body,
             1024,
+            1024,
+            Duration::from_secs(30),
             Duration::from_secs(30),
             None,
         )
@@ -787,6 +827,8 @@ mod tests {
             &"example".parse().unwrap(),
             body,
             16,
+            16,
+            Duration::from_secs(30),
             Duration::from_secs(30),
             None,
         )
@@ -838,6 +880,8 @@ X-Trailer: 1\r\n\
             &"example".parse().unwrap(),
             body,
             1024,
+            1024,
+            Duration::from_secs(30),
             Duration::from_secs(30),
             None,
         )
@@ -892,6 +936,8 @@ X-Trailer: 1\r\n\
             &"example".parse().unwrap(),
             body,
             16,
+            16,
+            Duration::from_secs(30),
             Duration::from_secs(30),
             None,
         )

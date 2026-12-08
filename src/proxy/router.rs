@@ -29,6 +29,10 @@ pub struct RouteMatch {
     pub request_timeout_secs: Option<u64>,
     /// Optional upstream response timeout (`None` = effective request timeout).
     pub response_timeout_secs: Option<u64>,
+    /// Optional response body cap (`None` = request max; `Some(0)` = unlimited).
+    pub max_response_body_bytes: Option<usize>,
+    /// Optional idle between response reads (`None` = global idle_timeout).
+    pub response_idle_timeout_secs: Option<u64>,
     /// Client IP/CIDR allowlist (empty = unrestricted).
     pub client_allowlist: Vec<String>,
     /// Client IP/CIDR denylist (checked before allowlist).
@@ -66,6 +70,8 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         max_body_bytes: p.max_body_bytes,
         request_timeout_secs: p.request_timeout_secs,
         response_timeout_secs: p.response_timeout_secs,
+        max_response_body_bytes: p.max_response_body_bytes,
+        response_idle_timeout_secs: p.response_idle_timeout_secs,
         client_allowlist: p.client_allowlist.clone(),
         client_denylist: p.client_denylist.clone(),
     })

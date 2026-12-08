@@ -71,6 +71,9 @@ upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 # Client-Netzfilter (IP/CIDR; Deny zuerst, dann Allow; leer = alle):
 # client_allowlist = ["10.0.0.0/8", "192.168.1.10"]
 # client_denylist = ["10.0.0.1"]
+# Lange Streams / SSE:
+# max_response_body_bytes = 0        # 0 = unbegrenzt (sonst = max_body)
+# response_idle_timeout_secs = 60    # Leerlauf zwischen Chunks
 
 [proxy_protocol]
 outbound = "v2"          # off | v1 | v2

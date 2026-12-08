@@ -5,6 +5,24 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9] – 2026-12-08
+
+### Fixed
+
+- **IPv4-mapped peers (`::ffff:…`):** canonicalize with `IpAddr::to_canonical`
+  before ban / rate / client-net checks so IPv4 CIDR entries work on `[::]`
+  listeners (Kap. 28 #1).
+- **Long streams:** optional `max_response_body_bytes = 0` (unlimited) and
+  `response_idle_timeout_secs` so SSE/event streams are not cut by request
+  `max_body_bytes` and hung pumps idle out (Kap. 28 #2–#3).
+- **HTTP/3:** resolve route before body pump and apply route `max_body_bytes`
+  when Host/path are known (Kap. 28 #4).
+
+### Added
+
+- Integration tests: proxy **403** (`client_denylist`) and **504** (upstream
+  hang / route timeout) (Kap. 28 #5).
+
 ## [0.2.8] – 2026-12-08
 
 ### Added

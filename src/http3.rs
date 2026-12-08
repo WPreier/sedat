@@ -318,14 +318,30 @@ where
         .await
         .map_err(|e| format!("h3 resolve: {e}"))?;
 
-    let max_body = limits.max_body_bytes();
+    // Prefer per-route limits when Host/path are already known (Kap. 28 #4).
+    let (max_req_body, max_resp_body) = {
+        let host = crate::proxy::request_hostname(&req);
+        let path = req.uri().path();
+        let cfg = state.config.load_full();
+        let route = crate::proxy::resolve_route(&cfg.routes, &host, path);
+        let max_req = route
+            .as_ref()
+            .and_then(|r| r.max_body_bytes)
+            .unwrap_or_else(|| limits.max_body_bytes());
+        let max_resp = match route.as_ref().and_then(|r| r.max_response_body_bytes) {
+            None => max_req,
+            Some(0) => usize::MAX,
+            Some(n) => n,
+        };
+        (max_req, max_resp)
+    };
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, H3BodyError>>(8);
     let (ret_tx, ret_rx) = tokio::sync::oneshot::channel::<
         PumpOutcome<h3::server::RequestStream<C::BidiStream, bytes::Bytes>>,
     >();
 
     tokio::spawn(async move {
-        let outcome = pump_h3_request_body(stream, max_body, tx).await;
+        let outcome = pump_h3_request_body(stream, max_req_body, tx).await;
         let _ = ret_tx.send(outcome);
     });
 
@@ -347,5 +363,5 @@ where
         Err(_) => return Err("h3 body pump dropped".into()),
     };
 
-    stream_h3_response(&mut stream, resp, max_body).await
+    stream_h3_response(&mut stream, resp, max_resp_body).await
 }

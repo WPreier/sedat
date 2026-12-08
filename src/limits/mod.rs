@@ -241,6 +241,7 @@ impl Limiter {
     /// (fail-closed). When `ban_extend_while_banned` is true (default), each
     /// hit while banned refreshes the TTL (sliding window).
     pub fn check_rate(&self, ip: IpAddr, limits: &LimitsConfig) -> RateCheck {
+        let ip = crate::config::canonical_ip(ip);
         self.maybe_pull_share();
 
         let rate = f64::from(limits.rate_limit_per_ip);
@@ -334,6 +335,7 @@ impl Limiter {
     /// Whether `ip` is currently banned (test / admin helper).
     #[must_use]
     pub fn is_banned(&self, ip: IpAddr) -> bool {
+        let ip = crate::config::canonical_ip(ip);
         let Some(entry) = self.ips.get(&ip) else {
             return false;
         };
@@ -380,6 +382,7 @@ impl Limiter {
     /// to ban-share. Default strikes **1** = fail2ban-like immediate ban.
     /// Returns lifecycle when a ban is newly applied (not when already banned).
     pub fn note_attack(&self, ip: IpAddr, limits: &LimitsConfig) -> Option<BanLifecycle> {
+        let ip = crate::config::canonical_ip(ip);
         self.maybe_pull_share();
         let threshold = limits.ban_on_attack_strikes;
         let ban_secs = limits.ban_duration_secs;
@@ -437,6 +440,7 @@ impl Limiter {
     /// Also clears an already-expired ban marker; that still returns `false`
     /// (no active ban to lift).
     pub fn unban(&self, ip: IpAddr) -> bool {
+        let ip = crate::config::canonical_ip(ip);
         let Some(entry) = self.ips.get(&ip) else {
             // Still publish tombstone so replicas clear.
             self.publish_unban_share(ip);
@@ -499,6 +503,7 @@ impl Limiter {
     }
 
     fn apply_shared_view(&self, view: SharedBanView) {
+        let ip = crate::config::canonical_ip(view.ip);
         let (rate, burst) = {
             let c = self.cfg.lock();
             (
@@ -508,7 +513,7 @@ impl Limiter {
         };
         let entry = self
             .ips
-            .entry(view.ip)
+            .entry(ip)
             .or_insert_with(|| Mutex::new(IpLimitState::new(rate, burst)));
         let mut st = entry.lock();
         match view.until {
@@ -752,6 +757,22 @@ mod tests {
         assert_eq!(lim.check_rate(ip, &cfg).outcome, RateOutcome::Banned);
         assert_eq!(lim.ban_hits_total(), 1);
         assert_eq!(lim.rate_limited_total(), 1);
+    }
+
+    #[test]
+    fn ban_matches_ipv4_mapped_peer() {
+        let cfg = LimitsConfig {
+            ban_on_attack_strikes: 1,
+            ban_duration_secs: 60,
+            ban_after_rate_limit_strikes: 0,
+            ..Default::default()
+        };
+        let lim = Limiter::new(cfg.clone());
+        let v4: IpAddr = "203.0.113.50".parse().unwrap();
+        let mapped: IpAddr = "::ffff:203.0.113.50".parse().unwrap();
+        assert!(lim.note_attack(v4, &cfg).is_some());
+        assert!(lim.is_banned(mapped));
+        assert!(lim.is_banned(v4));
     }
 
     #[test]

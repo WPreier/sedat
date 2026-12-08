@@ -500,6 +500,15 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ),
                 ));
             }
+            if let Some(0) = p.response_idle_timeout_secs {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` response_idle_timeout_secs must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
             for entry in &p.client_allowlist {
                 if !is_cidr_entry(entry) {
                     return Err(err(
@@ -620,11 +629,19 @@ pub fn parse_cidr(s: &str) -> Result<(IpAddr, u8), String> {
     }
 }
 
+/// Normalize IPv4-mapped IPv6 (`::ffff:a.b.c.d`) to IPv4 so `[::]` listeners
+/// match IPv4 CIDR / ban entries (Kap. 28).
+#[must_use]
+pub fn canonical_ip(ip: IpAddr) -> IpAddr {
+    ip.to_canonical()
+}
+
 /// Check whether `ip` is inside any CIDR string in `list`.
 #[must_use]
 pub fn ip_in_allowlist(ip: IpAddr, list: &[String]) -> bool {
+    let ip = canonical_ip(ip);
     list.iter().any(|c| match parse_cidr(c) {
-        Ok((net, prefix)) => ip_in_cidr(ip, net, prefix),
+        Ok((net, prefix)) => ip_in_cidr(ip, canonical_ip(net), prefix),
         Err(_) => false,
     })
 }
@@ -642,6 +659,7 @@ pub fn is_cidr_entry(s: &str) -> bool {
 /// - Non-empty allow without match → reject.
 #[must_use]
 pub fn client_net_allowed(ip: IpAddr, allowlist: &[String], denylist: &[String]) -> bool {
+    let ip = canonical_ip(ip);
     if !denylist.is_empty() && ip_in_allowlist(ip, denylist) {
         return false;
     }
@@ -654,6 +672,8 @@ pub fn client_net_allowed(ip: IpAddr, allowlist: &[String], denylist: &[String])
 /// True if `ip` lies in `net`/`prefix`.
 #[must_use]
 pub fn ip_in_cidr(ip: IpAddr, net: IpAddr, prefix: u8) -> bool {
+    let ip = canonical_ip(ip);
+    let net = canonical_ip(net);
     match (ip, net) {
         (IpAddr::V4(ip), IpAddr::V4(net)) => {
             let mask = if prefix == 0 {
@@ -952,6 +972,23 @@ client_allowlist = ["backend.internal"]
         assert!(!client_net_allowed(
             ip,
             &["10.0.0.0/8".into()],
+            &["10.1.2.3".into()]
+        ));
+    }
+
+    #[test]
+    fn canonical_ip_maps_v4_mapped_v6() {
+        let mapped: IpAddr = "::ffff:10.1.2.3".parse().unwrap();
+        let v4: IpAddr = "10.1.2.3".parse().unwrap();
+        assert_eq!(canonical_ip(mapped), v4);
+        assert!(client_net_allowed(
+            mapped,
+            &["10.0.0.0/8".into()],
+            &[]
+        ));
+        assert!(!client_net_allowed(
+            mapped,
+            &[],
             &["10.1.2.3".into()]
         ));
     }

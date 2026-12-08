@@ -364,6 +364,12 @@ fn route_summary(cfg: &SedatConfig) -> String {
             if let Some(t) = p.response_timeout_secs {
                 lim.push_str(&format!(" resp_to={t}s"));
             }
+            if let Some(b) = p.max_response_body_bytes {
+                lim.push_str(&format!(" resp_body={b}"));
+            }
+            if let Some(t) = p.response_idle_timeout_secs {
+                lim.push_str(&format!(" resp_idle={t}s"));
+            }
             if !p.client_allowlist.is_empty() {
                 lim.push_str(&format!(" c_allow=[{}]", p.client_allowlist.join(",")));
             }

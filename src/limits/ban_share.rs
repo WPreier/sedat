@@ -125,6 +125,7 @@ impl BanShareStore {
 
     /// Upsert an active ban (`until`); conflict = max expiry.
     pub fn publish_ban(&self, ip: IpAddr, until: SystemTime) -> std::io::Result<()> {
+        let ip = crate::config::canonical_ip(ip);
         let until_ms = system_to_ms(until);
         let now = unix_now_ms();
         self.with_doc(|doc| {
@@ -142,6 +143,7 @@ impl BanShareStore {
 
     /// Publish an unban tombstone.
     pub fn publish_unban(&self, ip: IpAddr) -> std::io::Result<()> {
+        let ip = crate::config::canonical_ip(ip);
         let now = unix_now_ms();
         self.with_doc(|doc| {
             doc.bans.insert(
@@ -169,6 +171,7 @@ impl BanShareStore {
             let Ok(ip) = ip_s.parse::<IpAddr>() else {
                 continue;
             };
+            let ip = crate::config::canonical_ip(ip);
             if rec.until_ms == 0 {
                 out.push(SharedBanView { ip, until: None });
             } else {
