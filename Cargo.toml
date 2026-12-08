@@ -1,10 +1,10 @@
 [package]
 name = "sedat"
-version = "0.2.11"
+version = "0.2.12"
 edition = "2021"
 rust-version = "1.75"
 description = "Minimal, high-security reverse proxy (companion to Seda)"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/WPreier/sedat"
 keywords = ["proxy", "reverse-proxy", "tls", "acme", "security"]
