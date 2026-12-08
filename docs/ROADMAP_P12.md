@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P12 (post-P11 backlog)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P12 (post-P11 backlog)
 
 Follow-ups from [IDEAS.md](IDEAS.md) after **P11 complete** (v0.1.16).
 **E8** moved to [ROADMAP_P13.md](ROADMAP_P13.md); **E9** stays rejected.

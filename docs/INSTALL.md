@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Installationsanleitung
+# SeDat — Sovereign European Application Platform
+
+## Installationsanleitung
 
 Primärplattform: **Linux**. Entwicklung auch über **WSL2** oder **Docker**.
 Windows nativ ist nur Build/Test best-effort (kein Privilege-Drop / systemd /

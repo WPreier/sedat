@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P12.3 – Token rotation without full reload
+# P12.3 – Token rotation without full reload
+
+*SeDat — Sovereign European Application Platform*
 
 ## Summary
 

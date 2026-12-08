@@ -13,13 +13,15 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# Verbindung zwischen SeDat und Seda
+# SeDat — Sovereign European Application Platform
+
+## Verbindung zwischen SeDat und Seda
 
 ## Rollen
 
 | Komponente | Rolle | Repository |
 |------------|------|------------|
-| **SeDat** | Reverse-Proxy, TLS-Terminierung, ACME, Rate-Limiting, Routing | [sedat](https://github.com/WPreier/sedat) |
+| **SeDat** | Edge der Sovereign European Application Platform: Reverse-Proxy, TLS, ACME, Limits, Routing | [sedat](https://github.com/WPreier/sedat) |
 | **Seda** | Backend, liefert rein statische HTML-Seiten ausschließlich aus dem Speicher | [seda](https://github.com/WPreier/seda) |
 
 ## Kommunikationsfluss

@@ -20,6 +20,14 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.13] – 2026-12-08
+
+### Changed
+
+- **Brand title:** overarching product title is now
+  **SeDat — Sovereign European Application Platform** (README, docs, NOTICE,
+  Cargo description, CLI `about`, systemd unit descriptions, embedded docs).
+
 ## [0.2.12] – 2026-12-08
 
 ### Changed

@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Multi-Instance (ein Port ≈ ein Prozess)
+# SeDat — Sovereign European Application Platform
+
+## Multi-Instance (ein Port ≈ ein Prozess)
 
 Ausnahme: **Port 80 + 443** bleiben bei der kanonischen Instanz `sedat`
 (HTTP-Redirect + HTTPS in einem Prozess). Alle weiteren Listener laufen als

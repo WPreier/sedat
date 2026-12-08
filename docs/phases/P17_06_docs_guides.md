@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P17.6 – Install / Update / Beispiel-Config Docs
+# P17.6 – Install / Update / Beispiel-Config Docs
+
+*SeDat — Sovereign European Application Platform*
 
 | | |
 |--|--|

@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Ideas & open questions
+# SeDat — Sovereign European Application Platform
+
+## Ideas & open questions
 
 Items here are **not** blockers unless promoted into a roadmap (`ROADMAP_P*.md`).
 

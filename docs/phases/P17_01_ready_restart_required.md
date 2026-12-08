@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P17.1 – Split `health` / `ready` (restart_required gate)
+# P17.1 – Split `health` / `ready` (restart_required gate)
+
+*SeDat — Sovereign European Application Platform*
 
 ## Summary
 

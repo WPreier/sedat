@@ -13,11 +13,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Architecture
+# SeDat — Sovereign European Application Platform
+
+## Architecture
 
 ## Overview
 
-SeDat is a minimal reverse proxy that terminates TLS, obtains certificates via ACME DNS-01, applies edge limits, and forwards requests to Seda (or other upstreams) with PROXY Protocol v2.
+SeDat is the edge of the **Sovereign European Application Platform**: a minimal
+reverse proxy that terminates TLS, obtains certificates via ACME DNS-01, applies
+edge limits, and forwards requests to Seda (or other upstreams) with PROXY
+Protocol v2.
 
 ```text
 Client

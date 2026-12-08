@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P17 (ops / security visibility)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P17 (ops / security visibility)
 
 Follow-ups after **P16 complete** (v0.1.37). Source: empty IDEAS ops table +
 residual notes in [THREAT_MODEL.md](THREAT_MODEL.md) (health channel, T1/T13

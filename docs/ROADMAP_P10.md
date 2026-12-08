@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P10 (Ops / Edge Hardening)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P10 (Ops / Edge Hardening)
 
 Phase **P10** schedules remaining extras from [ROADMAP_P09.md](ROADMAP_P09.md) plus
 cross-cutting correlation and edge controls. **Status: complete** (steps 1–10).

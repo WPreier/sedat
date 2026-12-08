@@ -1,0 +1,13 @@
+{
+  "plugins": {
+    "google-drive": {
+      "enabled": true
+    },
+    "onedrive": {
+      "enabled": true
+    },
+    "slack": {
+      "enabled": true
+    }
+  }
+}

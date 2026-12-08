@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P17.5 – Selftest Landlock/seccomp mode
+# P17.5 – Selftest Landlock/seccomp mode
+
+*SeDat — Sovereign European Application Platform*
 
 ## Summary
 

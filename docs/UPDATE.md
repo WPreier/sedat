@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Update-Anleitung
+# SeDat — Sovereign European Application Platform
+
+## Update-Anleitung
 
 Ziel: SeDat und die User-Config **fail-closed** aktualisieren, Drift erkennen,
 Rollback kennen. Primär **Linux/systemd**. Verwandt: [INSTALL.md](INSTALL.md) ·

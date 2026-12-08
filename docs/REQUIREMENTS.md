@@ -13,9 +13,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Requirements
+# SeDat — Sovereign European Application Platform
 
-Companion: **[Seda](https://github.com/WPreier/seda)** delivers static pages from memory. SeDat is the edge reverse proxy in front of Seda.
+## Requirements
+
+**Sovereign European Application Platform.** Companion:
+**[Seda](https://github.com/WPreier/seda)** delivers static pages from memory.
+SeDat is the edge reverse proxy in front of Seda.
 
 ## Functional
 

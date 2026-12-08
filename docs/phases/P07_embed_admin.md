@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# Phase 7 – Embedded Docs & Admin
+# Phase 7 – Embedded Docs & Admin
+
+*SeDat — Sovereign European Application Platform*
 
 ## 1. Ziel / Nicht-Ziele
 

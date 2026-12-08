@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! SeDat binary entrypoint.
+//! SeDat — Sovereign European Application Platform (binary entrypoint).
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,11 @@ use sedat::tls::{self, TlsState};
 use sedat::VERSION;
 
 #[derive(Debug, Parser)]
-#[command(name = "sedat", version = VERSION, about = "Minimal high-security reverse proxy")]
+#[command(
+    name = "sedat",
+    version = VERSION,
+    about = "SeDat — Sovereign European Application Platform (high-security reverse proxy)"
+)]
 struct Cli {
     /// Path to user TOML config.
     #[arg(long, default_value = "sedat.toml")]

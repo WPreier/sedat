@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P09.1 – Landlock / seccomp after privilege drop
+# P09.1 – Landlock / seccomp after privilege drop
+
+*SeDat — Sovereign European Application Platform*
 
 See [ROADMAP_P09.md](../ROADMAP_P09.md).
 

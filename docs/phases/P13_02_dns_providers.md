@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P13.2 – Multiple ACME DNS-01 providers
+# P13.2 – Multiple ACME DNS-01 providers
+
+*SeDat — Sovereign European Application Platform*
 
 ## Summary
 

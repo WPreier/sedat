@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 [Unit]
-Description=SeDat reverse proxy (%i)
+Description=SeDat — Sovereign European Application Platform (%i)
 Documentation=https://github.com/WPreier/sedat/blob/main/docs/MULTI_INSTANCE.md
 After=network-online.target
 Wants=network-online.target

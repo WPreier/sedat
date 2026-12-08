@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P12.6 – Shared ban state across replicas
+# P12.6 – Shared ban state across replicas
+
+*SeDat — Sovereign European Application Platform*
 
 ## Design choice
 

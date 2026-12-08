@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P10.7 – E1 optional Upstream mTLS
+# P10.7 – E1 optional Upstream mTLS
+
+*SeDat — Sovereign European Application Platform*
 
 ## Summary
 

@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P15 (ops / CI hardening)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P15 (ops / CI hardening)
 
 Follow-ups after **P14 complete** (v0.1.30). Source: CI reliability + [IDEAS.md](IDEAS.md).
 **E9** stays rejected.

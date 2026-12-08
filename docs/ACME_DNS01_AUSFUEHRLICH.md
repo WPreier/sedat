@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat mit Let’s Encrypt und DNS-01
+# SeDat — Sovereign European Application Platform
+
+## SeDat mit Let’s Encrypt und DNS-01
 
 Diese Anleitung führt von der Auswahl der Hostnamen über die erste Testausstellung bis zum HTTPS-Betrieb mit automatischer Erneuerung. Sie richtet sich an Betreiber einer SeDat-Installation unter Linux mit systemd. Alle Domains, die Kontaktadresse und der Upstream in den Beispielen sind Platzhalter. Dateipfade und Dienstname entsprechen der Projekt-Dokumentation. Gleiche sie mit deiner Installation ab.
 

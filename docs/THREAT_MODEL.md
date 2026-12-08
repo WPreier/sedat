@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Threat Model
+# SeDat — Sovereign European Application Platform
+
+## Threat Model
 
 Detailed companion to the abridged table in [SECURITY.md](SECURITY.md). Fail-closed defaults are mandatory; enabling trust (inbound PROXY, admin socket access, ACME production) must be explicit.
 

@@ -1,4 +1,6 @@
-# License
+# SeDat — Sovereign European Application Platform
+
+## License
 
 SeDat is licensed under the **Apache License, Version 2.0** (SPDX: `Apache-2.0`).
 

@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P14 (post-P13)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P14 (post-P13)
 
 Follow-ups after **P13 complete** (v0.1.24). Source: [IDEAS.md](IDEAS.md).
 **E9** stays rejected.

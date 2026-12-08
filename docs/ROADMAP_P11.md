@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P11 (Ops polish after P10)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P11 (Ops polish after P10)
 
 Post-P10 follow-ups from [IDEAS.md](IDEAS.md) **Deferred / Open backlog**.
 **E8** stays later; **E9** stays rejected.

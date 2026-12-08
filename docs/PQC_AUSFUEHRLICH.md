@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# Post-Quanten-Kryptografie in SeDat
+# SeDat — Sovereign European Application Platform
+
+## Post-Quanten-Kryptografie in SeDat
 
 **Stand 5. Dezember 2026.** Lesefassung von [PQC.md](PQC.md). Der beschriebene Wechsel des TLS-Providers ist ein Vorschlag für SeDat. Der Quellstand und die öffentlichen Referenzen wurden abgeglichen. Die Handshake-Befehle unten sind Prüfanleitungen für einen entsprechend gebauten Testserver.
 

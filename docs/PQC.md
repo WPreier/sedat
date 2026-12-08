@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Post-Quantum Cryptography (PQC)
+# SeDat — Sovereign European Application Platform
+
+## Post-Quantum Cryptography (PQC)
 
 Stand: Dezember 2026. Diese Seite fasst **was heute empfohlen und verbreitet ist**, **was Let’s Encrypt plant**, und **was SeDat konkret tun muss**.
 

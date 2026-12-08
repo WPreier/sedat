@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P09 (Post-MVP Hardening)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P09 (Post-MVP Hardening)
 
 Phase **P09** closes residual security/ops gaps called out after P08 and in [IDEAS.md](IDEAS.md).
 This document is the reviewable plan; detailed phase notes live under `docs/phases/P09_*.md`.

@@ -13,9 +13,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat
+# SeDat — Sovereign European Application Platform
 
-**SeDat** (türkisch: „der Rechtschaffene“) – minimaler, hoch sicherer Reverse-Proxy in Rust.
+**SeDat** (türkisch: „der Rechtschaffene“) ist die Edge-Komponente der
+**Sovereign European Application Platform**: ein minimaler, hoch sicherer
+Reverse-Proxy in Rust.
 
 **License:** [Apache License 2.0](LICENSE) (SPDX: `Apache-2.0`) · [NOTICE](NOTICE) · [docs/LICENSE.md](docs/LICENSE.md)
 

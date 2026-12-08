@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Roadmap P16 (ops visibility)
+# SeDat — Sovereign European Application Platform
+
+## Roadmap P16 (ops visibility)
 
 Follow-ups after **P15** (restart-required drift in v0.1.34). Source: empty
 IDEAS ops backlog + hardening visibility.

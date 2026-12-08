@@ -13,7 +13,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# SeDat – Let’s Encrypt DNS-01 (schnell & praxisnah)
+# SeDat — Sovereign European Application Platform
+
+## Let’s Encrypt DNS-01 (schnell & praxisnah)
 
 Anleitung für **eine Website (feste Hostnamen)** und für eine **komplette Domain inkl. Wildcard**. Primär Linux; Secrets nie in Git.
 

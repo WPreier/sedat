@@ -11,9 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! SeDat — minimal high-security reverse proxy.
+//! SeDat — Sovereign European Application Platform.
 //!
-//! Companion to [Seda](https://github.com/WPreier/seda).
+//! High-security reverse-proxy edge; companion to [Seda](https://github.com/WPreier/seda).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]

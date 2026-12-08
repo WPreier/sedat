@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-# SeDat – kommentiertes Vollbeispiel (schema_version = 1)
+# SeDat — Sovereign European Application Platform
+# Kommentiertes Vollbeispiel (schema_version = 1)
 #
 # Zweck: Referenz aller relevanten Sektionen. Nicht 1:1 für Produktion
 # kopieren — Secrets über Env/Datei, Domains/Listen anpassen.
