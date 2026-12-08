@@ -77,6 +77,8 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 **Per-route fixed headers:** each path may set `response_headers = [{ name, value }, …]` (max 32). Applied **after** global `[security_headers]` so a route can tighten CSP or add `Cache-Control` / custom headers. Hop-by-hop names (`Transfer-Encoding`, `Connection`, …) are rejected at validation.
 
+**Per-route limits (v0.2.7):** optional `max_body_bytes`, `request_timeout_secs`, `response_timeout_secs` on a path (omit = `[limits]`). Timeouts → **504**.
+
 ## Rate limits & hygiene
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).

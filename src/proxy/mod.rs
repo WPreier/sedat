@@ -560,18 +560,37 @@ where
         .as_deref()
         .map(|id| (cfg.logging.request_id_header.as_str(), id));
 
-    match proxy_request(
-        req,
-        peer,
-        &route,
-        &cfg.proxy_protocol,
-        state.limiter.max_body_bytes(),
-        rid_fwd,
-        &state.dns_cache,
+    let max_body = route
+        .max_body_bytes
+        .unwrap_or_else(|| state.limiter.max_body_bytes());
+    let request_timeout = std::time::Duration::from_secs(
+        route
+            .request_timeout_secs
+            .unwrap_or_else(|| state.limiter.request_timeout().as_secs()),
+    );
+    let response_timeout = std::time::Duration::from_secs(
+        route
+            .response_timeout_secs
+            .unwrap_or_else(|| request_timeout.as_secs()),
+    );
+
+    let proxied = tokio::time::timeout(
+        request_timeout,
+        proxy_request(
+            req,
+            peer,
+            &route,
+            &cfg.proxy_protocol,
+            max_body,
+            response_timeout,
+            rid_fwd,
+            &state.dns_cache,
+        ),
     )
-    .await
-    {
-        Ok(resp) => {
+    .await;
+
+    match proxied {
+        Ok(Ok(resp)) => {
             let (mut parts, body) = resp.into_parts();
             if let Some(ref id) = rid {
                 if let (Ok(name), Ok(value)) = (
@@ -595,7 +614,7 @@ where
             // Pass through without re-buffering so H3 (and others) can stream frames.
             Ok(resp)
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             if let Some(ref id) = rid {
                 warn!(request_id = %id, error = %e, "upstream proxy error");
             } else {
@@ -604,6 +623,7 @@ where
             let (status, reason) = match &e {
                 ProxyError::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
                 ProxyError::UpstreamNotAllowed(_) => (StatusCode::BAD_GATEWAY, "upstream_ip_pin"),
+                ProxyError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "upstream_timeout"),
                 _ => (StatusCode::BAD_GATEWAY, "upstream_error"),
             };
             state.audit.emit_proxy_deny(
@@ -614,13 +634,35 @@ where
                 Some(&host),
                 Some(&path),
             );
-            let title = if status == StatusCode::PAYLOAD_TOO_LARGE {
-                "413 Payload Too Large"
-            } else {
-                "502 Bad Gateway"
+            let title = match status {
+                StatusCode::PAYLOAD_TOO_LARGE => "413 Payload Too Large",
+                StatusCode::GATEWAY_TIMEOUT => "504 Gateway Timeout",
+                _ => "502 Bad Gateway",
             };
             let mut resp = finalize_client_response(
                 html_response(status, &format!("<h1>{title}</h1><p>{e}</p>")),
+                &cfg,
+                rid_ref,
+                on_tls,
+            );
+            apply_fixed_response_headers(&mut resp, &route.response_headers);
+            Ok(resp)
+        }
+        Err(_) => {
+            warn!(%peer, %host, %path, "upstream request timeout");
+            state.audit.emit_proxy_deny(
+                "upstream_timeout",
+                StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                &peer.to_string(),
+                rid_ref,
+                Some(&host),
+                Some(&path),
+            );
+            let mut resp = finalize_client_response(
+                html_response(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "<h1>504 Gateway Timeout</h1><p>upstream timeout</p>",
+                ),
                 &cfg,
                 rid_ref,
                 on_tls,

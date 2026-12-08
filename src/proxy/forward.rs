@@ -54,6 +54,9 @@ pub enum ProxyError {
     /// Upstream TLS / mTLS setup or handshake failed.
     #[error("upstream TLS: {0}")]
     Tls(String),
+    /// Overall or response-phase timeout exceeded.
+    #[error("upstream timeout")]
+    Timeout,
 }
 
 /// Optional request-id injection: `(header_name, value)` set on the upstream
@@ -87,12 +90,16 @@ fn box_upstream_body(body: UpstreamChanBody) -> ForwardBody {
 }
 
 /// Forward `req` to the matched upstream.
+///
+/// `response_timeout` caps waiting for upstream response headers and the body
+/// pump; use a larger value than the outer request timeout for slow downloads.
 pub async fn proxy_request<B>(
     req: Request<B>,
     client_addr: SocketAddr,
     route: &RouteMatch,
     pp: &ProxyProtocolConfig,
     max_body: usize,
+    response_timeout: Duration,
     request_id: RequestIdFwd<'_>,
     dns_cache: &DnsCache,
 ) -> Result<Response<ForwardBody>, ProxyError>
@@ -172,6 +179,7 @@ where
             &authority,
             body,
             max_body,
+            response_timeout,
             request_id,
         )
         .await
@@ -196,6 +204,7 @@ where
             &authority,
             body,
             max_body,
+            response_timeout,
             request_id,
         )
         .await
@@ -581,6 +590,7 @@ async fn exchange_http<S, B>(
     authority: &http::uri::Authority,
     body: B,
     max_body: usize,
+    response_timeout: Duration,
     request_id: RequestIdFwd<'_>,
 ) -> Result<Response<ForwardBody>, ProxyError>
 where
@@ -601,7 +611,15 @@ where
     .await?;
 
     // Cap header block similarly to request header limits (16 KiB default).
-    let (header_bytes, leftover) = read_response_head(&mut stream, 16_384).await?;
+    let (header_bytes, leftover) = match tokio::time::timeout(
+        response_timeout,
+        read_response_head(&mut stream, 16_384),
+    )
+    .await
+    {
+        Ok(r) => r?,
+        Err(_) => return Err(ProxyError::Timeout),
+    };
     let (code, headers, mode) = parse_status_and_headers(&header_bytes)?;
 
     if let UpstreamBodyMode::ContentLength(cl) = mode {
@@ -612,7 +630,12 @@ where
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     tokio::spawn(async move {
-        pump_response_body(stream, leftover, mode, max_body, tx).await;
+        // On timeout the pump future (and `tx`) is dropped → client sees truncated body.
+        let _ = tokio::time::timeout(
+            response_timeout,
+            pump_response_body(stream, leftover, mode, max_body, tx),
+        )
+        .await;
     });
 
     let mut builder = Response::builder().status(code);
@@ -736,6 +759,7 @@ mod tests {
             &"example".parse().unwrap(),
             body,
             1024,
+            Duration::from_secs(30),
             None,
         )
         .await
@@ -763,6 +787,7 @@ mod tests {
             &"example".parse().unwrap(),
             body,
             16,
+            Duration::from_secs(30),
             None,
         )
         .await
@@ -813,6 +838,7 @@ X-Trailer: 1\r\n\
             &"example".parse().unwrap(),
             body,
             1024,
+            Duration::from_secs(30),
             None,
         )
         .await
@@ -866,6 +892,7 @@ X-Trailer: 1\r\n\
             &"example".parse().unwrap(),
             body,
             16,
+            Duration::from_secs(30),
             None,
         )
         .await

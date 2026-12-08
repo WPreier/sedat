@@ -5,6 +5,15 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.7] – 2026-12-08
+
+### Added
+
+- **Per-route limits (S-01 / S-02):** optional `max_body_bytes`,
+  `request_timeout_secs`, and `response_timeout_secs` on each path route.
+  Omitted → global `[limits]`. Response timeout covers upstream headers + body
+  pump (504 on overall/request-phase timeout).
+
 ## [0.2.6] – 2026-12-08
 
 ### Fixed

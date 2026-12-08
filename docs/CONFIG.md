@@ -64,6 +64,10 @@ upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 #   { name = "Cache-Control", value = "no-store" },
 #   { name = "Content-Security-Policy", value = "default-src 'none'" },
 # ]
+# Optionale Limits nur für diese Route (sonst [limits]):
+# max_body_bytes = 52428800          # z. B. Downloads
+# request_timeout_secs = 120         # Connect + Request + Response-Head
+# response_timeout_secs = 600        # Upstream-Antwort (Head + Body-Pump)
 
 [proxy_protocol]
 outbound = "v2"          # off | v1 | v2

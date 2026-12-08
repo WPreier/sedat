@@ -354,7 +354,17 @@ fn route_summary(cfg: &SedatConfig) -> String {
                     p.upstream_dns_refresh_secs
                 )
             };
-            parts.push(format!("{}{}→{}{}", h.host, p.prefix, p.upstream, pin));
+            let mut lim = String::new();
+            if let Some(b) = p.max_body_bytes {
+                lim.push_str(&format!(" body={b}"));
+            }
+            if let Some(t) = p.request_timeout_secs {
+                lim.push_str(&format!(" req_to={t}s"));
+            }
+            if let Some(t) = p.response_timeout_secs {
+                lim.push_str(&format!(" resp_to={t}s"));
+            }
+            parts.push(format!("{}{}→{}{}{}", h.host, p.prefix, p.upstream, pin, lim));
         }
     }
     parts.sort();

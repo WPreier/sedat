@@ -92,6 +92,10 @@ upstream = "http://10.0.0.21:8080"
 # response_headers = [
 #   { name = "Cache-Control", value = "public, max-age=60" },
 # ]
+# Optionale Route-Limits (sonst [limits]):
+# max_body_bytes = 52428800
+# request_timeout_secs = 120
+# response_timeout_secs = 600
 
 # ─── PROXY Protocol ─────────────────────────────────────────────────────────
 [proxy_protocol]

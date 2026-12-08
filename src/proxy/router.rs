@@ -23,6 +23,12 @@ pub struct RouteMatch {
     pub upstream_mtls_ca: String,
     /// Fixed response headers for this route (after global security headers).
     pub response_headers: Vec<crate::config::FixedResponseHeader>,
+    /// Optional body cap override (`None` = global `[limits].max_body_bytes`).
+    pub max_body_bytes: Option<usize>,
+    /// Optional overall proxy timeout override (`None` = global request timeout).
+    pub request_timeout_secs: Option<u64>,
+    /// Optional upstream response timeout (`None` = effective request timeout).
+    pub response_timeout_secs: Option<u64>,
 }
 
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
@@ -53,6 +59,9 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         upstream_mtls_key: p.upstream_mtls_key.clone(),
         upstream_mtls_ca: p.upstream_mtls_ca.clone(),
         response_headers: p.response_headers.clone(),
+        max_body_bytes: p.max_body_bytes,
+        request_timeout_secs: p.request_timeout_secs,
+        response_timeout_secs: p.response_timeout_secs,
     })
 }
 
@@ -82,6 +91,27 @@ mod tests {
         };
         let m = resolve_route(&routes, "example.com", "/api/v1").unwrap();
         assert_eq!(m.upstream, "http://127.0.0.1:2");
+    }
+
+    #[test]
+    fn carries_route_limit_overrides() {
+        let routes = RoutesConfig {
+            hosts: vec![HostRoute {
+                host: "example.com".into(),
+                paths: vec![PathRoute {
+                    prefix: "/big".into(),
+                    upstream: "http://127.0.0.1:9".into(),
+                    max_body_bytes: Some(9_000_000),
+                    request_timeout_secs: Some(90),
+                    response_timeout_secs: Some(300),
+                    ..Default::default()
+                }],
+            }],
+        };
+        let m = resolve_route(&routes, "example.com", "/big/file").unwrap();
+        assert_eq!(m.max_body_bytes, Some(9_000_000));
+        assert_eq!(m.request_timeout_secs, Some(90));
+        assert_eq!(m.response_timeout_secs, Some(300));
     }
 
     #[test]

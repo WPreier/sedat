@@ -473,6 +473,33 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ));
                 }
             }
+            if let Some(0) = p.max_body_bytes {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` max_body_bytes must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
+            if let Some(0) = p.request_timeout_secs {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` request_timeout_secs must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
+            if let Some(0) = p.response_timeout_secs {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` response_timeout_secs must be > 0 when set",
+                        p.prefix
+                    ),
+                ));
+            }
         }
     }
 
@@ -784,6 +811,44 @@ response_headers = [
 ]
 "#;
         parse_toml(toml).expect("route response_headers should validate");
+    }
+
+    #[test]
+    fn accepts_route_limit_overrides() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/download"
+upstream = "http://127.0.0.1:9080"
+max_body_bytes = 52428800
+request_timeout_secs = 120
+response_timeout_secs = 600
+"#;
+        let cfg = parse_toml(toml).expect("route limit overrides should validate");
+        let p = &cfg.routes.hosts[0].paths[0];
+        assert_eq!(p.max_body_bytes, Some(52_428_800));
+        assert_eq!(p.request_timeout_secs, Some(120));
+        assert_eq!(p.response_timeout_secs, Some(600));
+    }
+
+    #[test]
+    fn rejects_zero_route_max_body() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+max_body_bytes = 0
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(
+            err.to_string().contains("max_body_bytes"),
+            "{err}"
+        );
     }
 
     #[test]

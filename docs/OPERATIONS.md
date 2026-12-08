@@ -178,6 +178,20 @@ One process per extra port; **80+443** stay on canonical `sedat.service`.
 See **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)** (`sedat@8443`, paths, Prometheus,
 shared bans).
 
+## Per-route limits (S-01 / S-02)
+
+Optional on each `[[routes.hosts.paths]]` (omit = use `[limits]`):
+
+| Field | Effect |
+|-------|--------|
+| `max_body_bytes` | Cap request **and** upstream response body for this route |
+| `request_timeout_secs` | Wall clock for connect + upstream request + response headers |
+| `response_timeout_secs` | Upstream response headers + body pump (defaults to effective request timeout) |
+
+Timeouts yield **504** (`upstream_timeout`). Example: large downloads with a short global timeout but `response_timeout_secs = 600` on `/download`.
+
+HTTP/3 inbound body pump still uses the **global** `max_body_bytes` before routing; the route override applies on upstream forward.
+
 ## Attack bans (fail2ban-like)
 
 | Setting | Default | Meaning |

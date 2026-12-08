@@ -292,6 +292,18 @@ pub struct PathRoute {
     /// `[security_headers]`; same name overwrites). Empty = none.
     #[serde(default)]
     pub response_headers: Vec<FixedResponseHeader>,
+    /// Optional per-route body cap (bytes). `None` / omitted → `[limits].max_body_bytes`.
+    #[serde(default)]
+    pub max_body_bytes: Option<usize>,
+    /// Optional per-route overall proxy timeout (connect + request + response head).
+    /// `None` → `[limits].request_timeout_secs`.
+    #[serde(default)]
+    pub request_timeout_secs: Option<u64>,
+    /// Optional per-route upstream **response** timeout (headers + body pump).
+    /// `None` → effective `request_timeout_secs` for this route. Use a larger
+    /// value for slow/large downloads without raising the global request budget.
+    #[serde(default)]
+    pub response_timeout_secs: Option<u64>,
 }
 
 fn default_upstream_dns_refresh() -> u64 {
@@ -309,6 +321,9 @@ impl Default for PathRoute {
             upstream_mtls_key: String::new(),
             upstream_mtls_ca: String::new(),
             response_headers: vec![],
+            max_body_bytes: None,
+            request_timeout_secs: None,
+            response_timeout_secs: None,
         }
     }
 }
