@@ -39,3 +39,6 @@ lcov.info
 __pycache__/
 *.py[cod]
 
+
+.cursor/
+sedat/
