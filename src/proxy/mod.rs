@@ -1,6 +1,7 @@
 //! HTTP reverse-proxy core (HTTP/1.1 + HTTP/2 capable via hyper).
 
 mod forward;
+mod pool;
 mod proxy_protocol;
 mod request_id;
 mod router;
@@ -9,6 +10,10 @@ mod upstream_mtls;
 mod upstream_pin;
 
 pub use forward::{proxy_request, BoxError, ForwardBody, ProxyError, RequestIdFwd};
+pub use pool::{
+    configured_upstreams, method_retryable, ordered_attempts, pool_members, run_health_loop,
+    UpstreamHealth, DEFAULT_RETRY_METHODS,
+};
 pub use proxy_protocol::{
     accept_with_inbound_proxy, accept_with_inbound_proxy_placement, apply_inbound_after_tls,
     encode_proxy_v1, encode_proxy_v2, inbound_on_plaintext, inbound_on_tls, inbound_proxy_trusted,
@@ -61,6 +66,8 @@ pub struct ProxyState {
     pub audit: AuditSink,
     /// Cached DNS for upstream hosts and hostname pins (P12.5).
     pub dns_cache: DnsCache,
+    /// Upstream pool health + RR counters (S-03 / S-04).
+    pub upstream_health: Arc<UpstreamHealth>,
 }
 
 impl ProxyState {
@@ -98,6 +105,7 @@ impl ProxyState {
             limiter,
             audit,
             dns_cache: DnsCache::new(),
+            upstream_health: Arc::new(UpstreamHealth::new()),
         }
     }
 }
@@ -616,6 +624,7 @@ where
             response_idle,
             rid_fwd,
             &state.dns_cache,
+            &state.upstream_health,
         ),
     )
     .await;
@@ -655,6 +664,9 @@ where
                 ProxyError::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
                 ProxyError::UpstreamNotAllowed(_) => (StatusCode::BAD_GATEWAY, "upstream_ip_pin"),
                 ProxyError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "upstream_timeout"),
+                ProxyError::AllUpstreamsDown => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "upstream_all_down")
+                }
                 _ => (StatusCode::BAD_GATEWAY, "upstream_error"),
             };
             state.audit.emit_proxy_deny(
@@ -668,6 +680,7 @@ where
             let title = match status {
                 StatusCode::PAYLOAD_TOO_LARGE => "413 Payload Too Large",
                 StatusCode::GATEWAY_TIMEOUT => "504 Gateway Timeout",
+                StatusCode::SERVICE_UNAVAILABLE => "503 Service Unavailable",
                 _ => "502 Bad Gateway",
             };
             let mut resp = finalize_client_response(

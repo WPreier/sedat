@@ -376,7 +376,28 @@ fn route_summary(cfg: &SedatConfig) -> String {
             if !p.client_denylist.is_empty() {
                 lim.push_str(&format!(" c_deny=[{}]", p.client_denylist.join(",")));
             }
-            parts.push(format!("{}{}→{}{}{}", h.host, p.prefix, p.upstream, pin, lim));
+            let pool = if p.upstreams.is_empty() {
+                p.upstream.clone()
+            } else {
+                format!(
+                    "[{}|{}]",
+                    p.upstream_policy,
+                    p.upstreams.join(",")
+                )
+            };
+            if p.upstream_health_interval_secs > 0 {
+                lim.push_str(&format!(
+                    " health={}s/{}",
+                    p.upstream_health_interval_secs, p.upstream_health_method
+                ));
+            }
+            if p.retry_max > 0 {
+                lim.push_str(&format!(
+                    " retry={}/{}ms",
+                    p.retry_max, p.retry_backoff_ms
+                ));
+            }
+            parts.push(format!("{}{}→{}{}{}", h.host, p.prefix, pool, pin, lim));
         }
     }
     parts.sort();

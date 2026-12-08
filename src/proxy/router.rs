@@ -9,8 +9,12 @@ pub struct RouteMatch {
     pub host: String,
     /// Matched path prefix.
     pub prefix: String,
-    /// Upstream base URL.
+    /// Primary upstream base URL (compat / single member).
     pub upstream: String,
+    /// Optional pool (empty → `[upstream]`).
+    pub upstreams: Vec<String>,
+    /// `first` | `rr` | `random`.
+    pub upstream_policy: String,
     /// Upstream IP/CIDR/hostname pin (empty = unrestricted).
     pub upstream_allowlist: Vec<String>,
     /// DNS re-resolve interval for upstream host + hostname pins (secs; 0 = every connect).
@@ -37,6 +41,20 @@ pub struct RouteMatch {
     pub client_allowlist: Vec<String>,
     /// Client IP/CIDR denylist (checked before allowlist).
     pub client_denylist: Vec<String>,
+    /// Health interval secs (`0` = off).
+    pub upstream_health_interval_secs: u64,
+    /// `tcp` | `head` | `get`.
+    pub upstream_health_method: String,
+    /// Path for HTTP health probes.
+    pub upstream_health_path: String,
+    /// Health probe timeout secs.
+    pub upstream_health_timeout_secs: u64,
+    /// Extra retries after first attempt.
+    pub retry_max: u32,
+    /// Backoff between retries (ms).
+    pub retry_backoff_ms: u64,
+    /// Methods allowed to retry (empty = GET, HEAD).
+    pub retry_methods: Vec<String>,
 }
 
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
@@ -61,6 +79,8 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         host: vhost.host.clone(),
         prefix: p.prefix.clone(),
         upstream: p.upstream.clone(),
+        upstreams: p.upstreams.clone(),
+        upstream_policy: p.upstream_policy.clone(),
         upstream_allowlist: p.upstream_allowlist.clone(),
         upstream_dns_refresh_secs: p.upstream_dns_refresh_secs,
         upstream_mtls_cert: p.upstream_mtls_cert.clone(),
@@ -74,6 +94,13 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         response_idle_timeout_secs: p.response_idle_timeout_secs,
         client_allowlist: p.client_allowlist.clone(),
         client_denylist: p.client_denylist.clone(),
+        upstream_health_interval_secs: p.upstream_health_interval_secs,
+        upstream_health_method: p.upstream_health_method.clone(),
+        upstream_health_path: p.upstream_health_path.clone(),
+        upstream_health_timeout_secs: p.upstream_health_timeout_secs,
+        retry_max: p.retry_max,
+        retry_backoff_ms: p.retry_backoff_ms,
+        retry_methods: p.retry_methods.clone(),
     })
 }
 
@@ -143,6 +170,30 @@ mod tests {
         let m = resolve_route(&routes, "example.com", "/admin").unwrap();
         assert_eq!(m.client_allowlist, vec!["10.0.0.0/8".to_string()]);
         assert_eq!(m.client_denylist, vec!["10.0.0.1".to_string()]);
+    }
+
+    #[test]
+    fn carries_pool_and_retry() {
+        let routes = RoutesConfig {
+            hosts: vec![HostRoute {
+                host: "example.com".into(),
+                paths: vec![PathRoute {
+                    prefix: "/".into(),
+                    upstream: "http://127.0.0.1:1".into(),
+                    upstreams: vec![
+                        "http://127.0.0.1:1".into(),
+                        "http://127.0.0.1:2".into(),
+                    ],
+                    upstream_policy: "rr".into(),
+                    retry_max: 2,
+                    ..Default::default()
+                }],
+            }],
+        };
+        let m = resolve_route(&routes, "example.com", "/").unwrap();
+        assert_eq!(m.upstreams.len(), 2);
+        assert_eq!(m.upstream_policy, "rr");
+        assert_eq!(m.retry_max, 2);
     }
 
     #[test]

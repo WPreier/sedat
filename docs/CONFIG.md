@@ -54,8 +54,20 @@ host = "localhost"
 prefix = "/"
 upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 # upstream = "https://backend.internal:9443"  # optional TLS to upstream
-# upstream_allowlist = ["127.0.0.1", "10.0.0.0/8", "db.internal"]  # IP/CIDR/hostname
+# Pool (S-03): wenn gesetzt, ersetzt die Liste die Einzel-URL für die Auswahl
+# upstreams = ["http://10.0.0.1:9080", "http://10.0.0.2:9080"]
+# upstream_policy = "first"          # first | rr | random
+# upstream_allowlist = ["127.0.0.1", "10.0.0.0/8", "db.internal"]  # IP/CIDR/hostname (gemeinsam)
 # upstream_dns_refresh_secs = 60  # DNS cache TTL; 0 = every connect
+# Health (S-04); 0 = aus (alle Member „up“):
+# upstream_health_interval_secs = 5
+# upstream_health_method = "tcp"     # tcp | head | get
+# upstream_health_path = "/"
+# upstream_health_timeout_secs = 2
+# Retry (S-05) nur für idempotente Methoden (default GET/HEAD):
+# retry_max = 2
+# retry_backoff_ms = 50
+# retry_methods = ["GET", "HEAD"]
 # upstream_mtls_cert = "./certs/client.crt"   # optional mTLS (both cert+key)
 # upstream_mtls_key  = "./certs/client.key"
 # upstream_mtls_ca   = "./certs/upstream-ca.crt"  # empty = webpki roots

@@ -265,9 +265,38 @@ pub struct PathRoute {
     ///
     /// Default / recommended for Seda: plaintext `http://` on a private net.
     /// `https://` enables TLS to the upstream; pair with mTLS paths below when needed.
+    /// When `upstreams` is non-empty, that list is the pool (this field stays for
+    /// compatibility / single-upstream configs).
     pub upstream: String,
+    /// Optional upstream pool (S-03). Empty → use `upstream` alone.
+    #[serde(default)]
+    pub upstreams: Vec<String>,
+    /// Pool pick policy: `first` | `rr` | `random` (default `first`).
+    #[serde(default = "default_upstream_policy")]
+    pub upstream_policy: String,
+    /// Health probe interval seconds (S-04). `0` = off (all members treated up).
+    #[serde(default)]
+    pub upstream_health_interval_secs: u64,
+    /// Health probe: `tcp` | `head` | `get` (default `tcp`).
+    #[serde(default = "default_upstream_health_method")]
+    pub upstream_health_method: String,
+    /// Path for `get`/`head` health probes (default `/`).
+    #[serde(default = "default_upstream_health_path")]
+    pub upstream_health_path: String,
+    /// Per-probe timeout seconds (default **2**).
+    #[serde(default = "default_upstream_health_timeout")]
+    pub upstream_health_timeout_secs: u64,
+    /// Extra connect/forward attempts after the first (S-05). `0` = no retry.
+    #[serde(default)]
+    pub retry_max: u32,
+    /// Delay between retries in milliseconds.
+    #[serde(default)]
+    pub retry_backoff_ms: u64,
+    /// Methods eligible for retry (empty = GET, HEAD).
+    #[serde(default)]
+    pub retry_methods: Vec<String>,
     /// Optional IP/CIDR/**hostname** allowlist for the resolved upstream peer
-    /// (empty = no pin).
+    /// (empty = no pin). Shared across pool members.
     ///
     /// When non-empty, DNS results / connected peer must match (fail-closed).
     /// Hostname literals are re-resolved on the interval below (P12.5).
@@ -326,11 +355,36 @@ fn default_upstream_dns_refresh() -> u64 {
     60
 }
 
+fn default_upstream_policy() -> String {
+    "first".into()
+}
+
+fn default_upstream_health_method() -> String {
+    "tcp".into()
+}
+
+fn default_upstream_health_path() -> String {
+    "/".into()
+}
+
+fn default_upstream_health_timeout() -> u64 {
+    2
+}
+
 impl Default for PathRoute {
     fn default() -> Self {
         Self {
             prefix: "/".into(),
             upstream: "http://127.0.0.1:1".into(),
+            upstreams: vec![],
+            upstream_policy: default_upstream_policy(),
+            upstream_health_interval_secs: 0,
+            upstream_health_method: default_upstream_health_method(),
+            upstream_health_path: default_upstream_health_path(),
+            upstream_health_timeout_secs: default_upstream_health_timeout(),
+            retry_max: 0,
+            retry_backoff_ms: 0,
+            retry_methods: vec![],
             upstream_allowlist: vec![],
             upstream_dns_refresh_secs: default_upstream_dns_refresh(),
             upstream_mtls_cert: String::new(),

@@ -527,3 +527,111 @@ async fn upstream_timeout_returns_504() {
     let resp = sender.send_request(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
 }
+
+#[tokio::test]
+async fn pool_retries_next_member_on_connect_fail() {
+    let good = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let good_addr = good.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = good.accept().await.unwrap();
+            let io = TokioIo::new(s);
+            tokio::spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(io, service_fn(mock_upstream))
+                    .await;
+            });
+        }
+    });
+
+    // Closed port → connect fail; pool should fall through to good member.
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead.local_addr().unwrap();
+    drop(dead);
+
+    let mut cfg = test_config(&format!("http://{dead_addr}"));
+    cfg.routes.hosts[0].paths[0].upstreams = vec![
+        format!("http://{dead_addr}"),
+        format!("http://{good_addr}"),
+    ];
+    cfg.routes.hosts[0].paths[0].upstream_policy = "first".into();
+    cfg.routes.hosts[0].paths[0].retry_max = 1;
+    let state = ProxyState::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let st = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = st.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .uri("/")
+        .header("host", "localhost")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn all_upstreams_down_returns_503() {
+    let dead_a = "http://127.0.0.1:1";
+    let dead_b = "http://127.0.0.1:2";
+    let mut cfg = test_config(dead_a);
+    cfg.routes.hosts[0].paths[0].upstreams = vec![dead_a.into(), dead_b.into()];
+    cfg.routes.hosts[0].paths[0].upstream_health_interval_secs = 5;
+    let state = ProxyState::new(cfg);
+    state.upstream_health.set_up(dead_a, false);
+    state.upstream_health.set_up(dead_b, false);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let st = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = st.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .uri("/")
+        .header("host", "localhost")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+}

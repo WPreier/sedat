@@ -26,6 +26,7 @@ use crate::config::{
     restart_required_keys, security_diff, SedatConfig,
 };
 use crate::limits::Limiter;
+use crate::proxy::{configured_upstreams, UpstreamHealth};
 use crate::tls::TlsState;
 
 /// Shared admin state.
@@ -53,6 +54,8 @@ pub struct AdminState {
     pub started_at: Instant,
     /// Restart-only knobs as bound/applied at process start (P15.3 drift detection).
     pub boot: RestartOnlySnapshot,
+    /// Upstream pool health (S-04).
+    pub upstream_health: Arc<UpstreamHealth>,
 }
 
 /// Apply admin socket filesystem ACL: `0600` owner-only, or `0660` + group when configured.
@@ -308,9 +311,9 @@ pub fn dispatch_admin_line(state: &AdminState, authed: &mut bool, line: &str) ->
     }
     if verb == "help" {
         let help = if token_required {
-            "commands: AUTH <token> | status | health | ready | metrics | reload | reload-token | cert | selftest [json] | bans | unban <ip> | quit\n"
+            "commands: AUTH <token> | status | health | ready | metrics | upstreams | reload | reload-token | cert | selftest [json] | bans | unban <ip> | quit\n"
         } else {
-            "commands: status | health | ready | metrics | reload | reload-token | cert | selftest [json] | bans | unban <ip> | quit\n"
+            "commands: status | health | ready | metrics | upstreams | reload | reload-token | cert | selftest [json] | bans | unban <ip> | quit\n"
         };
         return (help.into(), false);
     }
@@ -362,6 +365,7 @@ pub fn dispatch_admin_line(state: &AdminState, authed: &mut bool, line: &str) ->
         }
         "bans" | "ban-list" | "ban_list" => format_bans(state),
         "unban" => admin_unban(state, args),
+        "upstreams" | "upstream" | "pool" => format_upstreams(state),
         other => format!("ERR unknown command: {other}\n"),
     };
     (reply, false)
@@ -561,14 +565,41 @@ fn admin_unban(state: &AdminState, args: &str) -> String {
 fn format_status(state: &AdminState) -> String {
     let cfg = state.config.load();
     let restart_note = format_restart_required_note(&restart_required_keys(&state.boot, &cfg));
+    let snap = state.upstream_health.snapshot();
+    let up = snap.iter().filter(|(_, u)| *u).count();
+    let down = snap.len().saturating_sub(up);
     format!(
-        "OK sedat {} connections={} listen={} tls_enabled={} h3={}{restart_note}\n",
+        "OK sedat {} connections={} listen={} tls_enabled={} h3={} upstreams_up={up} upstreams_down={down}{restart_note}\n",
         crate::VERSION,
         state.limiter.active_connections(),
         cfg.server.listen,
         cfg.tls.enabled || cfg.acme.enabled,
         cfg.experimental.h3
     )
+}
+
+fn format_upstreams(state: &AdminState) -> String {
+    let cfg = state.config.load();
+    let configured = configured_upstreams(&cfg);
+    let snap: std::collections::BTreeMap<_, _> = state
+        .upstream_health
+        .snapshot()
+        .into_iter()
+        .collect();
+    let mut out = format!("OK upstreams n={}\n", configured.len());
+    for u in &configured {
+        let up = snap.get(u).copied().unwrap_or(true);
+        let status = if up { "up" } else { "down" };
+        out.push_str(&format!("{status} {u}\n"));
+    }
+    // Members seen by probes but no longer in config.
+    for (u, up) in snap {
+        if !configured.iter().any(|c| c == &u) {
+            let status = if up { "up" } else { "down" };
+            out.push_str(&format!("{status} {u} (stale)\n"));
+        }
+    }
+    out
 }
 
 /// Liveness: process is up. Annotates `restart_required` but does not fail (P17.1).
@@ -663,7 +694,33 @@ pub fn prometheus_text(state: &AdminState) -> String {
             "sedat_proxy_reject_total{{reason=\"{reason}\",stage=\"{stage}\"}} {v}\n"
         ));
     }
+    // S-04: upstream pool member health (configured ∪ probed).
+    out.push_str(
+        "# HELP sedat_upstream_up Upstream pool member reachability (1=up, 0=down).\n\
+         # TYPE sedat_upstream_up gauge\n",
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for (u, up) in state.upstream_health.snapshot() {
+        seen.insert(u.clone());
+        out.push_str(&format!(
+            "sedat_upstream_up{{upstream=\"{}\"}} {}\n",
+            prom_label(&u),
+            u8::from(up)
+        ));
+    }
+    for u in configured_upstreams(&cfg) {
+        if seen.insert(u.clone()) {
+            out.push_str(&format!(
+                "sedat_upstream_up{{upstream=\"{}\"}} 1\n",
+                prom_label(&u)
+            ));
+        }
+    }
     out
+}
+
+fn prom_label(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 fn format_cert(state: &AdminState) -> String {
@@ -699,6 +756,7 @@ mod tests {
             audit,
             started_at: now_start(),
             boot,
+            upstream_health: Arc::new(UpstreamHealth::new()),
         }
     }
 
@@ -1266,6 +1324,7 @@ upstream = "http://127.0.0.1:9"
             audit: AuditSink::disabled(),
             started_at: now_start(),
             boot,
+            upstream_health: Arc::new(UpstreamHealth::new()),
         };
 
         // Point files at cert B and raise connection cap.
@@ -1328,6 +1387,7 @@ upstream = "http://127.0.0.1:9"
             audit,
             started_at: now_start(),
             boot,
+            upstream_health: Arc::new(UpstreamHealth::new()),
         };
 
         let toml_v2 = toml_v1.replace("127.0.0.1:18080", "127.0.0.1:18081");

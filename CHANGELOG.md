@@ -5,6 +5,20 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.10] – 2026-12-08
+
+### Added
+
+- **Upstream pools (S-03):** optional `upstreams = ["http://…", …]` with
+  `upstream_policy` = `first` | `rr` | `random`. Shared `upstream_allowlist`
+  applies to all members; `upstream` remains for single-backend configs.
+- **Health probes (S-04):** `upstream_health_interval_secs` + method
+  (`tcp`/`head`/`get`); unhealthy members skipped; all down → **503**.
+  Metric `sedat_upstream_up{upstream=…}`; admin command `upstreams`.
+- **Idempotent retry (S-05):** `retry_max`, `retry_backoff_ms`,
+  `retry_methods` (default GET/HEAD). Retries on connect/IO/timeout/TLS and
+  upstream 502/503/504 before any response body is sent; next pool member.
+
 ## [0.2.9] – 2026-12-08
 
 ### Fixed

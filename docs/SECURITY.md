@@ -83,6 +83,8 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 **Streaming (v0.2.9):** `max_response_body_bytes = 0` disables the response size cap; `response_idle_timeout_secs` bounds idle gaps on upstream body reads.
 
+**Upstream pools (v0.2.10):** `upstreams` + `upstream_policy` (`first`/`rr`/`random`); shared pin allowlist. Health probes skip down members (all down → **503**). Retries only for allowlisted methods on connect/IO/timeout/TLS and upstream 502/503/504 before any client body bytes.
+
 ## Rate limits & hygiene
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).

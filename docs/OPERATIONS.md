@@ -157,13 +157,14 @@ Unix-domain socket after bind:
 - **Bans (P11.1):** `bans` lists active temporary IP bans; `unban <ip>` clears one (JSONL `admin_unban`). See [phases/P11_01_admin_bans.md](phases/P11_01_admin_bans.md).
 
 ```bash
-# status / health / ready / metrics / reload / reload-token / cert / selftest / bans / unban (Linux)
+# status / health / ready / metrics / upstreams / reload / reload-token / cert / selftest / bans / unban (Linux)
 # With token:
 printf 'AUTH %s\nselftest\n' "$SEDAT_ADMIN_TOKEN" | socat - UNIX-CONNECT:/run/sedat/admin.sock
 printf 'AUTH %s\nbans\nunban 203.0.113.50\n' "$SEDAT_ADMIN_TOKEN" | socat - UNIX-CONNECT:/run/sedat/admin.sock
 printf 'AUTH %s\nreload-token\n' "$SEDAT_ADMIN_TOKEN" | socat - UNIX-CONNECT:/run/sedat/admin.sock
 # Without token (FS ACL only):
 echo status  | socat - UNIX-CONNECT:/run/sedat/admin.sock
+echo upstreams | socat - UNIX-CONNECT:/run/sedat/admin.sock   # S-04 pool health
 echo health  | socat - UNIX-CONNECT:/run/sedat/admin.sock
 echo metrics | socat - UNIX-CONNECT:/run/sedat/admin.sock
 echo reload  | socat - UNIX-CONNECT:/run/sedat/admin.sock

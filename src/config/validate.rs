@@ -372,7 +372,84 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     format!("invalid upstream URL `{}`", p.upstream),
                 ));
             }
-            let is_https = p.upstream.starts_with("https://");
+            for u in &p.upstreams {
+                if !upstream_re().is_match(u) {
+                    return Err(err(
+                        find_line(source, u),
+                        format!("invalid upstreams URL `{u}`"),
+                    ));
+                }
+            }
+            if p.upstreams.len() > 32 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` has more than 32 upstreams",
+                        p.prefix
+                    ),
+                ));
+            }
+            let policy = p.upstream_policy.trim().to_ascii_lowercase();
+            if !matches!(
+                policy.as_str(),
+                "first" | "rr" | "round_robin" | "round-robin" | "random"
+            ) {
+                return Err(err(
+                    find_line(source, &p.upstream_policy),
+                    format!(
+                        "invalid upstream_policy `{}` (need first|rr|random)",
+                        p.upstream_policy
+                    ),
+                ));
+            }
+            let health_method = p.upstream_health_method.trim().to_ascii_lowercase();
+            if !matches!(health_method.as_str(), "tcp" | "head" | "get" | "") {
+                return Err(err(
+                    find_line(source, &p.upstream_health_method),
+                    format!(
+                        "invalid upstream_health_method `{}` (need tcp|head|get)",
+                        p.upstream_health_method
+                    ),
+                ));
+            }
+            if p.upstream_health_interval_secs > 0 && p.upstream_health_timeout_secs == 0 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` upstream_health_timeout_secs must be > 0 when health is enabled",
+                        p.prefix
+                    ),
+                ));
+            }
+            if !p.upstream_health_path.is_empty() && !p.upstream_health_path.starts_with('/') {
+                return Err(err(
+                    find_line(source, &p.upstream_health_path),
+                    "upstream_health_path must be empty or start with `/`",
+                ));
+            }
+            if p.retry_methods.len() > 16 {
+                return Err(err(
+                    find_line(source, &p.prefix),
+                    format!(
+                        "routes path `{}` has more than 16 retry_methods",
+                        p.prefix
+                    ),
+                ));
+            }
+            for m in &p.retry_methods {
+                if m.trim().is_empty() || m.len() > 16 {
+                    return Err(err(
+                        find_line(source, m),
+                        format!("invalid retry_methods entry `{m}`"),
+                    ));
+                }
+            }
+            let pool_members: Vec<&str> = if p.upstreams.is_empty() {
+                vec![p.upstream.as_str()]
+            } else {
+                p.upstreams.iter().map(String::as_str).collect()
+            };
+            let all_https = pool_members.iter().all(|u| u.starts_with("https://"));
             let has_cert = !p.upstream_mtls_cert.trim().is_empty();
             let has_key = !p.upstream_mtls_key.trim().is_empty();
             let has_ca = !p.upstream_mtls_ca.trim().is_empty();
@@ -389,7 +466,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     "upstream_mtls_cert and upstream_mtls_key must both be set or both empty",
                 ));
             }
-            if (has_cert || has_ca) && !is_https {
+            if (has_cert || has_ca) && !all_https {
                 return Err(err(
                     find_line(source, &p.upstream),
                     "upstream_mtls_* requires https:// upstream (default remains http://)",
@@ -929,6 +1006,45 @@ client_denylist = ["10.0.0.1"]
         let p = &cfg.routes.hosts[0].paths[0];
         assert_eq!(p.client_allowlist.len(), 2);
         assert_eq!(p.client_denylist.len(), 1);
+    }
+
+    #[test]
+    fn accepts_upstream_pool_health_retry() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+upstreams = ["http://127.0.0.1:9080", "http://127.0.0.1:9081"]
+upstream_policy = "rr"
+upstream_health_interval_secs = 5
+upstream_health_method = "tcp"
+retry_max = 2
+retry_backoff_ms = 50
+retry_methods = ["GET", "HEAD"]
+"#;
+        let cfg = parse_toml(toml).expect("pool/health/retry should validate");
+        let p = &cfg.routes.hosts[0].paths[0];
+        assert_eq!(p.upstreams.len(), 2);
+        assert_eq!(p.upstream_policy, "rr");
+        assert_eq!(p.retry_max, 2);
+    }
+
+    #[test]
+    fn rejects_bad_upstream_policy() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+upstream_policy = "least_conn"
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(err.to_string().contains("upstream_policy"), "{err}");
     }
 
     #[test]

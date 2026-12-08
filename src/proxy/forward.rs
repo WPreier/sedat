@@ -10,7 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame};
 use hyper::{Request, Response, Uri};
 use rustls::pki_types::ServerName;
@@ -21,6 +21,9 @@ use tokio_rustls::TlsConnector;
 
 use crate::config::ProxyProtocolConfig;
 
+use super::pool::{
+    max_attempts, method_retryable, ordered_attempts, UpstreamHealth,
+};
 use super::proxy_protocol::{encode_proxy_v1, encode_proxy_v2, ProxyVersion};
 use super::router::RouteMatch;
 use super::upstream_mtls::{build_upstream_client_config, UpstreamTlsPaths};
@@ -57,6 +60,12 @@ pub enum ProxyError {
     /// Overall or response-phase timeout exceeded.
     #[error("upstream timeout")]
     Timeout,
+    /// All pool members unhealthy (health probing enabled).
+    #[error("all upstreams down")]
+    AllUpstreamsDown,
+    /// Upstream returned 502/503/504 before body was forwarded (retryable).
+    #[error("upstream gateway status {0}")]
+    UpstreamGateway(u16),
 }
 
 /// Optional request-id injection: `(header_name, value)` set on the upstream
@@ -89,10 +98,11 @@ fn box_upstream_body(body: UpstreamChanBody) -> ForwardBody {
     body.map_err(|e| -> BoxError { Box::new(e) }).boxed()
 }
 
-/// Forward `req` to the matched upstream.
+/// Forward `req` to the matched upstream (pool + optional idempotent retry).
 ///
 /// `response_timeout` caps waiting for upstream response headers and the body
 /// pump; use a larger value than the outer request timeout for slow downloads.
+#[allow(clippy::too_many_arguments)]
 pub async fn proxy_request<B>(
     req: Request<B>,
     client_addr: SocketAddr,
@@ -104,26 +114,22 @@ pub async fn proxy_request<B>(
     response_idle: Duration,
     request_id: RequestIdFwd<'_>,
     dns_cache: &DnsCache,
+    health: &UpstreamHealth,
 ) -> Result<Response<ForwardBody>, ProxyError>
 where
     B: Body + Send + 'static,
     B::Data: Send,
     B::Error: std::error::Error + Send + Sync + 'static,
 {
-    let upstream_base: Uri = route
-        .upstream
-        .parse()
-        .map_err(|_| ProxyError::BadUpstream(route.upstream.clone()))?;
-    let scheme = upstream_base.scheme_str().unwrap_or("http");
-    let use_tls = scheme.eq_ignore_ascii_case("https");
-    let authority = upstream_base
-        .authority()
-        .ok_or_else(|| ProxyError::BadUpstream(route.upstream.clone()))?
-        .clone();
-    let host = authority.host();
-    let port = authority
-        .port_u16()
-        .unwrap_or(if use_tls { 443 } else { 80 });
+    let ordered = ordered_attempts(route, health).map_err(|_| ProxyError::AllUpstreamsDown)?;
+    let can_retry = method_retryable(&req.method(), &route.retry_methods);
+    // Total connect/forward attempts; with a pool, each retry prefers the next member.
+    let tries = if can_retry {
+        max_attempts(route.retry_max)
+    } else {
+        1
+    };
+    let retry_gateway = can_retry && tries > 1;
 
     let (parts, body) = req.into_parts();
 
@@ -148,12 +154,155 @@ where
 
     let version = ProxyVersion::parse(&pp.outbound);
     let refresh = Duration::from_secs(route.upstream_dns_refresh_secs);
+
+    // Buffer request body when more than one attempt is possible (body is one-shot).
+    if tries > 1 {
+        let buffered = collect_limited_body(body, max_body).await?;
+        let mut last_err = ProxyError::AllUpstreamsDown;
+        for attempt in 0..tries {
+            if attempt > 0 && route.retry_backoff_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(route.retry_backoff_ms)).await;
+            }
+            let upstream_url = &ordered[attempt % ordered.len()];
+            match forward_once(
+                &parts,
+                Full::new(buffered.clone()),
+                &forward_path,
+                upstream_url,
+                client_addr,
+                route,
+                pp,
+                version,
+                max_body,
+                max_response_body,
+                response_timeout,
+                response_idle,
+                request_id,
+                dns_cache,
+                refresh,
+                retry_gateway && attempt + 1 < tries,
+            )
+            .await
+            {
+                Ok(resp) => return Ok(resp),
+                Err(e) => {
+                    last_err = e;
+                    if attempt + 1 >= tries || !is_retryable_proxy_error(&last_err) {
+                        return Err(last_err);
+                    }
+                    tracing::debug!(
+                        attempt = attempt + 1,
+                        tries,
+                        upstream = %upstream_url,
+                        error = %last_err,
+                        "upstream attempt failed; retrying"
+                    );
+                }
+            }
+        }
+        Err(last_err)
+    } else {
+        let upstream_url = ordered.first().map(String::as_str).unwrap_or(&route.upstream);
+        forward_once(
+            &parts,
+            body,
+            &forward_path,
+            upstream_url,
+            client_addr,
+            route,
+            pp,
+            version,
+            max_body,
+            max_response_body,
+            response_timeout,
+            response_idle,
+            request_id,
+            dns_cache,
+            refresh,
+            false,
+        )
+        .await
+    }
+}
+
+fn is_retryable_proxy_error(e: &ProxyError) -> bool {
+    matches!(
+        e,
+        ProxyError::Io(_)
+            | ProxyError::Hyper(_)
+            | ProxyError::Timeout
+            | ProxyError::Tls(_)
+            | ProxyError::UpstreamGateway(_)
+    )
+}
+
+async fn collect_limited_body<B>(body: B, max_body: usize) -> Result<Bytes, ProxyError>
+where
+    B: Body,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let mut out = BytesMut::new();
+    let mut body = std::pin::pin!(body);
+    while let Some(frame) = body.as_mut().frame().await {
+        let frame = frame.map_err(|e| ProxyError::Hyper(e.to_string()))?;
+        if let Ok(mut data) = frame.into_data() {
+            use bytes::Buf;
+            let n = data.remaining();
+            if n == 0 {
+                continue;
+            }
+            if out.len().saturating_add(n) > max_body {
+                return Err(ProxyError::BodyTooLarge);
+            }
+            out.extend_from_slice(data.copy_to_bytes(n).as_ref());
+        }
+    }
+    Ok(out.freeze())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_once<B>(
+    parts: &http::request::Parts,
+    body: B,
+    forward_path: &str,
+    upstream_url: &str,
+    client_addr: SocketAddr,
+    route: &RouteMatch,
+    pp: &ProxyProtocolConfig,
+    version: ProxyVersion,
+    max_body: usize,
+    max_response_body: usize,
+    response_timeout: Duration,
+    response_idle: Duration,
+    request_id: RequestIdFwd<'_>,
+    dns_cache: &DnsCache,
+    refresh: Duration,
+    abandon_gateway: bool,
+) -> Result<Response<ForwardBody>, ProxyError>
+where
+    B: Body + Send + 'static,
+    B::Data: Send,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let upstream_base: Uri = upstream_url
+        .parse()
+        .map_err(|_| ProxyError::BadUpstream(upstream_url.to_string()))?;
+    let scheme = upstream_base.scheme_str().unwrap_or("http");
+    let use_tls = scheme.eq_ignore_ascii_case("https");
+    let authority = upstream_base
+        .authority()
+        .ok_or_else(|| ProxyError::BadUpstream(upstream_url.to_string()))?
+        .clone();
+    let host = authority.host();
+    let port = authority
+        .port_u16()
+        .unwrap_or(if use_tls { 443 } else { 80 });
+
     let stream =
         connect_pinned_upstream(host, port, &route.upstream_allowlist, dns_cache, refresh).await?;
 
     // Plain HTTP upstream: optional PROXY framing, then HTTP.
-    // HTTPS / mTLS: ClientHello must be first on the wire — skip outbound PROXY
-    // (set outbound=off for clarity; non-off is ignored here with a debug log).
+    // HTTPS / mTLS: ClientHello must be first on the wire — skip outbound PROXY.
     if use_tls {
         if !matches!(version, ProxyVersion::Off) {
             tracing::debug!(
@@ -176,8 +325,8 @@ where
             .map_err(|e| ProxyError::Tls(e.to_string()))?;
         exchange_http(
             tls,
-            &parts,
-            &forward_path,
+            parts,
+            forward_path,
             &authority,
             body,
             max_body,
@@ -185,6 +334,7 @@ where
             response_timeout,
             response_idle,
             request_id,
+            abandon_gateway,
         )
         .await
     } else {
@@ -203,8 +353,8 @@ where
         }
         exchange_http(
             stream,
-            &parts,
-            &forward_path,
+            parts,
+            forward_path,
             &authority,
             body,
             max_body,
@@ -212,6 +362,7 @@ where
             response_timeout,
             response_idle,
             request_id,
+            abandon_gateway,
         )
         .await
     }
@@ -612,6 +763,7 @@ async fn pump_until_eof_body<S: AsyncRead + Unpin>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn exchange_http<S, B>(
     mut stream: S,
     parts: &http::request::Parts,
@@ -623,6 +775,7 @@ async fn exchange_http<S, B>(
     response_timeout: Duration,
     response_idle: Duration,
     request_id: RequestIdFwd<'_>,
+    abandon_gateway: bool,
 ) -> Result<Response<ForwardBody>, ProxyError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -652,6 +805,11 @@ where
         Err(_) => return Err(ProxyError::Timeout),
     };
     let (code, headers, mode) = parse_status_and_headers(&header_bytes)?;
+
+    // Retryable transport-class gateway statuses before any body reaches the client.
+    if abandon_gateway && matches!(code, 502 | 503 | 504) {
+        return Err(ProxyError::UpstreamGateway(code));
+    }
 
     if let UpstreamBodyMode::ContentLength(cl) = mode {
         if response_oversize(0, cl, max_response_body) {
@@ -801,6 +959,7 @@ mod tests {
             Duration::from_secs(30),
             Duration::from_secs(30),
             None,
+            false,
         )
         .await
         .unwrap();
@@ -831,6 +990,7 @@ mod tests {
             Duration::from_secs(30),
             Duration::from_secs(30),
             None,
+            false,
         )
         .await
         .unwrap_err();
@@ -884,6 +1044,7 @@ X-Trailer: 1\r\n\
             Duration::from_secs(30),
             Duration::from_secs(30),
             None,
+            false,
         )
         .await
         .unwrap();
@@ -940,6 +1101,7 @@ X-Trailer: 1\r\n\
             Duration::from_secs(30),
             Duration::from_secs(30),
             None,
+            false,
         )
         .await
         .unwrap();
@@ -948,6 +1110,52 @@ X-Trailer: 1\r\n\
             err.to_string().contains("exceeds limit"),
             "unexpected err: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn abandon_gateway_status_for_retry() {
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            loop {
+                let n = server.read(&mut tmp).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.windows(5).any(|w| w == b"0\r\n\r\n") {
+                    break;
+                }
+            }
+            server
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let parts = Request::builder()
+            .method("GET")
+            .uri("http://example/x")
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0;
+        let err = exchange_http(
+            client,
+            &parts,
+            "/x",
+            &"example".parse().unwrap(),
+            Full::new(Bytes::new()),
+            1024,
+            1024,
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            None,
+            true,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ProxyError::UpstreamGateway(503)));
     }
 
     #[test]

@@ -251,6 +251,15 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
     let state = ProxyState::with_audit(cfg.clone(), audit.clone());
     let acme_status = acme_mgr.as_ref().map(|m| m.status.clone());
 
+    // S-04: background upstream health probes (no-op when all intervals are 0).
+    {
+        let health_cfg = state.config.clone();
+        let health = state.upstream_health.clone();
+        tokio::spawn(async move {
+            sedat::proxy::run_health_loop(health_cfg, health).await;
+        });
+    }
+
     // Admin socket + optional loopback metrics sidecar + SIGHUP reload (P14.1/P14.6)
     {
         let acme_started = acme_mgr.is_some();
@@ -266,6 +275,7 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
             audit,
             started_at: admin::now_start(),
             boot: admin::RestartOnlySnapshot::from_boot(&cfg, acme_started),
+            upstream_health: state.upstream_health.clone(),
         };
         let sock = PathBuf::from(&cfg.server.admin_socket);
         let admin_for_metrics = admin_state.clone();

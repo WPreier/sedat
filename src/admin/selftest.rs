@@ -626,6 +626,7 @@ mod tests {
             audit: AuditSink::disabled(),
             started_at: now_start(),
             boot,
+            upstream_health: Arc::new(crate::proxy::UpstreamHealth::new()),
         }
     }
 
