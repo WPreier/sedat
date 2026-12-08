@@ -556,6 +556,25 @@ where
         ));
     };
 
+    if !crate::config::client_net_allowed(
+        peer.ip(),
+        &route.client_allowlist,
+        &route.client_denylist,
+    ) {
+        return Ok(deny_response(
+            &state,
+            &cfg,
+            peer,
+            rid_ref,
+            "client_net_deny",
+            StatusCode::FORBIDDEN,
+            "<h1>403 Forbidden</h1><p>Client not allowed for this route</p>",
+            Some(&host),
+            Some(&path),
+            on_tls,
+        ));
+    }
+
     let rid_fwd = rid
         .as_deref()
         .map(|id| (cfg.logging.request_id_header.as_str(), id));

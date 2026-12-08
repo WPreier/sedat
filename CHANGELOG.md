@@ -5,6 +5,14 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.8] – 2026-12-08
+
+### Added
+
+- **Per-route client net filter (S-06):** `client_allowlist` / `client_denylist`
+  (IP/CIDR only) on each path. Denylist first, then allowlist; mismatch →
+  **403** (`client_net_deny`, not an attack ban).
+
 ## [0.2.7] – 2026-12-08
 
 ### Added

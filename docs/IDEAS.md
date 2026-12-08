@@ -77,8 +77,8 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | **Fail2ban-like ban on attack deny** | `ban_on_attack_strikes` + ban-share | **done** v0.2.5 |
 | **Multi-instance naming / systemd@** | `sedat` vs `sedat@%i`, shared bans | **done** v0.2.5 |
 | **Per-route limits / long responses (S-01/S-02)** | `max_body_bytes`, `request_timeout_secs`, `response_timeout_secs` on path | **done** v0.2.7 |
+| **Client net filter per route (S-06)** | `client_allowlist` / `client_denylist` (IP/CIDR) | **done** v0.2.8 |
 | Upstream pools / health / retry (S-03–S-05) | multi-upstream + probe + idempotent retry | later |
-| Client net filter per route (S-06) | `client_allowlist` / denylist | later |
 | Cross-host counters beyond ban-share (S-07) | stay with file bans + Prometheus | won't do in-process |
 | Upstream pin: Hostname-Literal + periodisches Re-Resolve | Pin by name + refresh DNS on interval | **done P12.5** |
 | Request-ID on all early deny paths | Close remaining gaps (pre-hyper 400/431) | **done P11.2** |

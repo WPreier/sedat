@@ -12,7 +12,8 @@ pub use diff::{
 pub use migrate::{migrate_toml, migration_path, peek_schema_version, upgrade_notes};
 pub use schema::*;
 pub use validate::{
-    ip_in_allowlist, ip_in_cidr, is_allowlist_entry, parse_cidr, validate_config, ValidationError,
+    client_net_allowed, ip_in_allowlist, ip_in_cidr, is_allowlist_entry, is_cidr_entry, parse_cidr,
+    validate_config, ValidationError,
 };
 
 use std::fs;

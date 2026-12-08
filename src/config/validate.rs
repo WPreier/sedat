@@ -500,6 +500,26 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ),
                 ));
             }
+            for entry in &p.client_allowlist {
+                if !is_cidr_entry(entry) {
+                    return Err(err(
+                        find_line(source, entry),
+                        format!(
+                            "invalid client_allowlist entry `{entry}` (need IP or CIDR, no hostnames)"
+                        ),
+                    ));
+                }
+            }
+            for entry in &p.client_denylist {
+                if !is_cidr_entry(entry) {
+                    return Err(err(
+                        find_line(source, entry),
+                        format!(
+                            "invalid client_denylist entry `{entry}` (need IP or CIDR, no hostnames)"
+                        ),
+                    ));
+                }
+            }
         }
     }
 
@@ -607,6 +627,28 @@ pub fn ip_in_allowlist(ip: IpAddr, list: &[String]) -> bool {
         Ok((net, prefix)) => ip_in_cidr(ip, net, prefix),
         Err(_) => false,
     })
+}
+
+/// True if `s` is a bare IP or CIDR (no hostnames — for client net filters).
+#[must_use]
+pub fn is_cidr_entry(s: &str) -> bool {
+    parse_cidr(s.trim()).is_ok()
+}
+
+/// Per-route client filter (S-06): denylist first, then optional allowlist.
+///
+/// - Empty allow + empty deny → allow everyone.
+/// - Deny match → reject.
+/// - Non-empty allow without match → reject.
+#[must_use]
+pub fn client_net_allowed(ip: IpAddr, allowlist: &[String], denylist: &[String]) -> bool {
+    if !denylist.is_empty() && ip_in_allowlist(ip, denylist) {
+        return false;
+    }
+    if allowlist.is_empty() {
+        return true;
+    }
+    ip_in_allowlist(ip, allowlist)
 }
 
 /// True if `ip` lies in `net`/`prefix`.
@@ -849,6 +891,69 @@ max_body_bytes = 0
             err.to_string().contains("max_body_bytes"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn accepts_route_client_net_filters() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/admin"
+upstream = "http://127.0.0.1:9080"
+client_allowlist = ["10.0.0.0/8", "192.168.1.10"]
+client_denylist = ["10.0.0.1"]
+"#;
+        let cfg = parse_toml(toml).expect("client net filters should validate");
+        let p = &cfg.routes.hosts[0].paths[0];
+        assert_eq!(p.client_allowlist.len(), 2);
+        assert_eq!(p.client_denylist.len(), 1);
+    }
+
+    #[test]
+    fn rejects_hostname_in_client_allowlist() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+client_allowlist = ["backend.internal"]
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(
+            err.to_string().contains("client_allowlist"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn client_net_allowed_deny_and_allow() {
+        let ip: IpAddr = "10.1.2.3".parse().unwrap();
+        assert!(client_net_allowed(ip, &[], &[]));
+        assert!(!client_net_allowed(
+            ip,
+            &[],
+            &["10.0.0.0/8".into()]
+        ));
+        assert!(client_net_allowed(
+            ip,
+            &["10.0.0.0/8".into()],
+            &[]
+        ));
+        assert!(!client_net_allowed(
+            ip,
+            &["192.168.0.0/16".into()],
+            &[]
+        ));
+        // denylist wins even if also in allowlist
+        assert!(!client_net_allowed(
+            ip,
+            &["10.0.0.0/8".into()],
+            &["10.1.2.3".into()]
+        ));
     }
 
     #[test]

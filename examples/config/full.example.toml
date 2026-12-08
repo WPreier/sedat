@@ -96,6 +96,9 @@ upstream = "http://10.0.0.21:8080"
 # max_body_bytes = 52428800
 # request_timeout_secs = 120
 # response_timeout_secs = 600
+# Client-Netzfilter (nur IP/CIDR; Deny vor Allow):
+# client_allowlist = ["10.0.0.0/8"]
+# client_denylist = ["10.66.0.1"]
 
 # ─── PROXY Protocol ─────────────────────────────────────────────────────────
 [proxy_protocol]

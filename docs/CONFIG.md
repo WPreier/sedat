@@ -68,6 +68,9 @@ upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
 # max_body_bytes = 52428800          # z. B. Downloads
 # request_timeout_secs = 120         # Connect + Request + Response-Head
 # response_timeout_secs = 600        # Upstream-Antwort (Head + Body-Pump)
+# Client-Netzfilter (IP/CIDR; Deny zuerst, dann Allow; leer = alle):
+# client_allowlist = ["10.0.0.0/8", "192.168.1.10"]
+# client_denylist = ["10.0.0.1"]
 
 [proxy_protocol]
 outbound = "v2"          # off | v1 | v2

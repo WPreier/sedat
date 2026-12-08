@@ -178,6 +178,18 @@ One process per extra port; **80+443** stay on canonical `sedat.service`.
 See **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)** (`sedat@8443`, paths, Prometheus,
 shared bans).
 
+## Per-route client net filter (S-06)
+
+Optional on each path:
+
+```toml
+client_allowlist = ["10.0.0.0/8", "192.168.1.10"]  # empty = all
+client_denylist = ["10.0.0.1"]                     # empty = none
+```
+
+Only **IP/CIDR** (no hostnames). Order: denylist → allowlist. Denied clients get
+**403** (`client_net_deny`); this does **not** count as an attack ban strike.
+
 ## Per-route limits (S-01 / S-02)
 
 Optional on each `[[routes.hosts.paths]]` (omit = use `[limits]`):

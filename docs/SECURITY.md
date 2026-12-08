@@ -79,6 +79,8 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 
 **Per-route limits (v0.2.7):** optional `max_body_bytes`, `request_timeout_secs`, `response_timeout_secs` on a path (omit = `[limits]`). Timeouts → **504**.
 
+**Per-route client net filter (v0.2.8):** `client_allowlist` / `client_denylist` (IP/CIDR). Deny first; non-empty allow without match → **403**. Not an attack-ban trigger.
+
 ## Rate limits & hygiene
 
 - Token bucket per client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).

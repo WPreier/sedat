@@ -29,6 +29,10 @@ pub struct RouteMatch {
     pub request_timeout_secs: Option<u64>,
     /// Optional upstream response timeout (`None` = effective request timeout).
     pub response_timeout_secs: Option<u64>,
+    /// Client IP/CIDR allowlist (empty = unrestricted).
+    pub client_allowlist: Vec<String>,
+    /// Client IP/CIDR denylist (checked before allowlist).
+    pub client_denylist: Vec<String>,
 }
 
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
@@ -62,6 +66,8 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
         max_body_bytes: p.max_body_bytes,
         request_timeout_secs: p.request_timeout_secs,
         response_timeout_secs: p.response_timeout_secs,
+        client_allowlist: p.client_allowlist.clone(),
+        client_denylist: p.client_denylist.clone(),
     })
 }
 
@@ -112,6 +118,25 @@ mod tests {
         assert_eq!(m.max_body_bytes, Some(9_000_000));
         assert_eq!(m.request_timeout_secs, Some(90));
         assert_eq!(m.response_timeout_secs, Some(300));
+    }
+
+    #[test]
+    fn carries_client_net_filters() {
+        let routes = RoutesConfig {
+            hosts: vec![HostRoute {
+                host: "example.com".into(),
+                paths: vec![PathRoute {
+                    prefix: "/admin".into(),
+                    upstream: "http://127.0.0.1:9".into(),
+                    client_allowlist: vec!["10.0.0.0/8".into()],
+                    client_denylist: vec!["10.0.0.1".into()],
+                    ..Default::default()
+                }],
+            }],
+        };
+        let m = resolve_route(&routes, "example.com", "/admin").unwrap();
+        assert_eq!(m.client_allowlist, vec!["10.0.0.0/8".to_string()]);
+        assert_eq!(m.client_denylist, vec!["10.0.0.1".to_string()]);
     }
 
     #[test]

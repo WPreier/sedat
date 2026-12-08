@@ -304,6 +304,14 @@ pub struct PathRoute {
     /// value for slow/large downloads without raising the global request budget.
     #[serde(default)]
     pub response_timeout_secs: Option<u64>,
+    /// Optional client IP/CIDR allowlist for this route (empty = all clients).
+    /// When non-empty, peer must match (after denylist). Fail-closed.
+    #[serde(default)]
+    pub client_allowlist: Vec<String>,
+    /// Optional client IP/CIDR denylist for this route (empty = none denied).
+    /// Denylist is checked first; then allowlist if set.
+    #[serde(default)]
+    pub client_denylist: Vec<String>,
 }
 
 fn default_upstream_dns_refresh() -> u64 {
@@ -324,6 +332,8 @@ impl Default for PathRoute {
             max_body_bytes: None,
             request_timeout_secs: None,
             response_timeout_secs: None,
+            client_allowlist: vec![],
+            client_denylist: vec![],
         }
     }
 }
