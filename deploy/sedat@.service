@@ -12,6 +12,8 @@ WorkingDirectory=/var/lib/sedat/%i
 StateDirectory=sedat/%i
 ConfigurationDirectory=sedat
 RuntimeDirectory=sedat
+# Shared with main `sedat.service`; preserve so restart does not unlink sibling sockets.
+RuntimeDirectoryPreserve=yes
 User=root
 WatchdogSec=30
 Restart=on-failure
