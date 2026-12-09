@@ -120,41 +120,14 @@ See [`deploy/Dockerfile`](../deploy/Dockerfile) and compose:
 
 Seccomp modes: [phases/P10_09_seccomp_bpf.md](phases/P10_09_seccomp_bpf.md).
 
-## ACME / Pebble CI
+## ACME trust profiles
 
-- Dev/staging endpoint by default; **Pebble** alias `acme.directory = "pebble"` for local CA tests.
-- Production: set `acme.directory = "production"` explicitly.
-- DNS-01 providers: `file`, **Cloudflare** (API), `webhook`. Apex+wildcard share
-  `_acme-challenge.<apex>` with multiple TXT values; Cloudflare tracks owned
-  record IDs. Guides: [ACME_DNS01.md](ACME_DNS01.md),
-  [ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md).
-- Account JSON persisted under state dir.
-- Full DNS-01 order/finalize path; on failure previous cert stays active.
-- CI: GitHub Actions job `pebble-issue` and Compose service `pebble-issue` (profile `acme`) with `PEBBLE_VA_ALWAYS_VALID=1` — no LE staging network.
-- Pebble image ENTRYPOINT is `/app`; Compose must pass **flags only**
-  (`command: ["-config", "/test/config/pebble-config.json"]`). Do not prefix
-  `pebble` (container exits immediately; directory probe never succeeds).
-  With `PEBBLE_VA_ALWAYS_VALID=1`, a custom `-dnsserver` is not required.
-- Local `pebble-issue` service: keep the official `rust` image PATH
-  (`/usr/local/cargo/bin`). Prefer `bash -c` / plain `bash` over `bash -lc`
-  (login shells reset PATH → `cargo: command not found`).
-- ACME client uses **instant-acme 0.8** (`Challenge.token` optional) so newer
-  Pebble challenges (e.g. `dns-persist-01`) deserialize; Compose uses
-  `pebble:latest`. See
-  [phases/P15_02_instant_acme_token.md](phases/P15_02_instant_acme_token.md).
-
-```bash
-docker compose -f docker-compose.dev.yml --profile acme up -d pebble
-# wait for directory:
-curl -skf https://localhost:14000/dir
-# or one-shot:
-docker compose -f docker-compose.dev.yml --profile acme run --rm pebble-issue
-# local helper:
-# scripts/ci_pebble_issue.sh
-```
-
-Prod DNS-01 (Site & Wildcard): [ACME_DNS01.md](ACME_DNS01.md).  
-See `examples/acme_staging/README.md` and [ROADMAP_P09.md](ROADMAP_P09.md).
+Local and production ACME use the same verified HTTPS transport. Configure
+`acme.ca_bundle` for an explicitly trusted private CA (exclusive roots), and
+`acme.dns_ca_bundle` for the HTTPS DNS webhook if needed. The isolated-lab
+integration requires real DNS-01 validation; see [ACME trust profiles](ACME_TRUST_PROFILES.md).
+The previous automated convenience environment is retired; unit/build CI is not a
+release-grade ACME integration test.
 
 ## ACME ARI (renewal scheduling)
 
