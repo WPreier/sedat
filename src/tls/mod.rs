@@ -60,7 +60,9 @@ fn install_crypto_provider(require_pq_kex: bool) -> Result<bool, String> {
 pub fn configure_crypto_provider(require_pq_kex: bool) -> io::Result<()> {
     match INSTALL_CRYPTO.get_or_init(|| install_crypto_provider(require_pq_kex)) {
         Ok(actual) if *actual == require_pq_kex => Ok(()),
-        Ok(_) => Err(io::Error::other("TLS key-exchange policy requires a process restart")),
+        Ok(_) => Err(io::Error::other(
+            "TLS key-exchange policy requires a process restart",
+        )),
         Err(error) => Err(io::Error::other(error.clone())),
     }
 }
@@ -238,7 +240,8 @@ pub async fn serve_https(
             let mut rotation = tls.subscribe();
             let acceptor = TlsAcceptor::from(Arc::clone(&rotation.borrow_and_update()));
             let connection = async move {
-                let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await {
+                let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await
+                {
                     Ok(Ok(s)) => s,
                     Ok(Err(e)) => {
                         tracing::debug!(error = %e, %peer, "TLS handshake failed");
@@ -266,9 +269,11 @@ pub async fn serve_https(
                             reason = reason.as_str(),
                             "rejected inbound PROXY after TLS"
                         );
-                        state
-                            .audit
-                            .emit_proxy_reject(&peer.to_string(), reason.as_str(), "after_tls");
+                        state.audit.emit_proxy_reject(
+                            &peer.to_string(),
+                            reason.as_str(),
+                            "after_tls",
+                        );
                         return;
                     }
                     Err(e) => {
@@ -407,7 +412,10 @@ mod tests {
         assert_eq!(p.kx_groups.len(), 1);
         assert_eq!(p.kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
         assert!(!p.cipher_suites.is_empty());
-        assert!(p.cipher_suites.iter().all(|s| matches!(s, rustls::SupportedCipherSuite::Tls13(_))));
+        assert!(p
+            .cipher_suites
+            .iter()
+            .all(|s| matches!(s, rustls::SupportedCipherSuite::Tls13(_))));
     }
 
     #[test]

@@ -272,10 +272,21 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                 && u.host().is_some()
                 && !u.authority().is_some_and(|a| a.as_str().contains('@'))
         }) {
-            return Err(err(find_line(source, "directory"), "acme.directory must resolve to an absolute HTTPS URI without credentials"));
+            return Err(err(
+                find_line(source, "directory"),
+                "acme.directory must resolve to an absolute HTTPS URI without credentials",
+            ));
         }
-        if cfg.acme.ca_bundle.as_ref().is_some_and(|p| p.trim().is_empty()) {
-            return Err(err(find_line(source, "ca_bundle"), "acme.ca_bundle must not be empty"));
+        if cfg
+            .acme
+            .ca_bundle
+            .as_ref()
+            .is_some_and(|p| p.trim().is_empty())
+        {
+            return Err(err(
+                find_line(source, "ca_bundle"),
+                "acme.ca_bundle must not be empty",
+            ));
         }
         if cfg.acme.domains.is_empty() {
             return Err(err(
@@ -325,10 +336,21 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     && u.host().is_some()
                     && !u.authority().is_some_and(|a| a.as_str().contains('@'))
             }) {
-                return Err(err(find_line(source, "dns_webhook_url"), "DNS webhook requires an absolute HTTPS URI without credentials"));
+                return Err(err(
+                    find_line(source, "dns_webhook_url"),
+                    "DNS webhook requires an absolute HTTPS URI without credentials",
+                ));
             }
-            if cfg.acme.dns_ca_bundle.as_ref().is_some_and(|p| p.trim().is_empty()) {
-                return Err(err(find_line(source, "dns_ca_bundle"), "acme.dns_ca_bundle must not be empty"));
+            if cfg
+                .acme
+                .dns_ca_bundle
+                .as_ref()
+                .is_some_and(|p| p.trim().is_empty())
+            {
+                return Err(err(
+                    find_line(source, "dns_ca_bundle"),
+                    "acme.dns_ca_bundle must not be empty",
+                ));
             }
         }
         if cfg.acme.dns_provider == "cloudflare" {

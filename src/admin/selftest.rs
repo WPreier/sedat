@@ -335,7 +335,10 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         "tls_pq_kx",
         pq,
         if pq {
-            format!("X25519MLKEM768 capability; required={:?}; negotiation/authentication unverified", crate::tls::configured_pq_kex())
+            format!(
+                "X25519MLKEM768 capability; required={:?}; negotiation/authentication unverified",
+                crate::tls::configured_pq_kex()
+            )
         } else {
             "hybrid PQ KEX missing — expected aws-lc-rs provider".to_string()
         },

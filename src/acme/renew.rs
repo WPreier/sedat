@@ -270,11 +270,14 @@ impl AcmeManager {
     ) -> Result<Option<super::ari::AriWindow>, String> {
         let cfg = self.config_snapshot();
         let directory = directory_url(&cfg.directory);
-        let Some(base) = fetch_renewal_info_base_with_ca(&directory, cfg.ca_bundle.as_deref()).await? else {
+        let Some(base) =
+            fetch_renewal_info_base_with_ca(&directory, cfg.ca_bundle.as_deref()).await?
+        else {
             return Ok(None);
         };
         let cert_id = certificate_id_from_pem(cert_pem)?;
-        let (info, _retry) = fetch_ari_for_cert_with_ca(&base, &cert_id, cfg.ca_bundle.as_deref()).await?;
+        let (info, _retry) =
+            fetch_ari_for_cert_with_ca(&base, &cert_id, cfg.ca_bundle.as_deref()).await?;
         Ok(Some(info.window))
     }
 }

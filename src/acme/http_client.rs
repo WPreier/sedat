@@ -46,8 +46,12 @@ pub(crate) fn acme_https_connector(
             }
             let pem = std::fs::read(path).map_err(|e| format!("ACME CA bundle: {e}"))?;
             let mut roots = rustls::RootCertStore::empty();
-            for cert in crate::tls::certs_from_pem(&pem).map_err(|e| format!("ACME CA bundle: {e}"))? {
-                roots.add(cert).map_err(|e| format!("ACME CA bundle: {e}"))?;
+            for cert in
+                crate::tls::certs_from_pem(&pem).map_err(|e| format!("ACME CA bundle: {e}"))?
+            {
+                roots
+                    .add(cert)
+                    .map_err(|e| format!("ACME CA bundle: {e}"))?;
             }
             if roots.is_empty() {
                 return Err("ACME CA bundle contains no trust anchors".into());
@@ -72,7 +76,8 @@ pub(crate) fn acme_http_client_with_ca(
 ) -> Result<Box<dyn HttpClient>, String> {
     require_https(directory)?;
     let https = acme_https_connector(ca_bundle)?;
-    let client = HyperClient::builder(TokioExecutor::new()).build::<_, instant_acme::BodyWrapper<Bytes>>(https);
+    let client = HyperClient::builder(TokioExecutor::new())
+        .build::<_, instant_acme::BodyWrapper<Bytes>>(https);
     Ok(Box::new(client))
 }
 

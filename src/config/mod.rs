@@ -141,9 +141,7 @@ pub fn try_reload(user_path: &Path, state_dir: &Path) -> Result<ActiveConfig, Co
     // Validate first by parsing into memory; only then overwrite active.
     let text = fs::read_to_string(user_path)?;
     let config = parse_toml(&text)?;
-    if crate::tls::configured_pq_kex()
-        .is_some_and(|actual| actual != config.tls.require_pq_kex)
-    {
+    if crate::tls::configured_pq_kex().is_some_and(|actual| actual != config.tls.require_pq_kex) {
         return Err(ConfigError::Validation {
             line: 1,
             message: "tls.require_pq_kex change requires a controlled process restart".into(),

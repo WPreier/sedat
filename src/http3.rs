@@ -53,18 +53,19 @@ pub async fn serve_http3(
         use quinn::Endpoint;
 
         let active = Arc::new(AtomicUsize::new(0));
-        let build_quic = |snapshot: &Arc<rustls::ServerConfig>| -> std::io::Result<quinn::ServerConfig> {
-            let mut crypto = (**snapshot).clone();
-            crypto.alpn_protocols = vec![b"h3".to_vec()];
-            let quic = quinn::crypto::rustls::QuicServerConfig::try_from(crypto)
-                .map_err(|e| std::io::Error::other(format!("{e}")))?;
-            let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(quic));
-            if let Some(transport) = Arc::get_mut(&mut cfg.transport) {
-                transport.max_concurrent_bidi_streams((limits.max_h3_streams() as u32).into());
-                transport.max_concurrent_uni_streams(32u32.into());
-            }
-            Ok(cfg)
-        };
+        let build_quic =
+            |snapshot: &Arc<rustls::ServerConfig>| -> std::io::Result<quinn::ServerConfig> {
+                let mut crypto = (**snapshot).clone();
+                crypto.alpn_protocols = vec![b"h3".to_vec()];
+                let quic = quinn::crypto::rustls::QuicServerConfig::try_from(crypto)
+                    .map_err(|e| std::io::Error::other(format!("{e}")))?;
+                let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(quic));
+                if let Some(transport) = Arc::get_mut(&mut cfg.transport) {
+                    transport.max_concurrent_bidi_streams((limits.max_h3_streams() as u32).into());
+                    transport.max_concurrent_uni_streams(32u32.into());
+                }
+                Ok(cfg)
+            };
 
         let mut snapshot = tls.snapshot();
         let mut current = Arc::new(build_quic(&snapshot)?);

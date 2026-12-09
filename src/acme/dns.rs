@@ -470,7 +470,11 @@ impl WebhookDnsProvider {
     }
 
     /// Live provider using an exclusive explicit CA bundle when configured.
-    pub fn new_with_ca(url: String, bearer: String, ca_bundle: Option<&str>) -> Result<Self, String> {
+    pub fn new_with_ca(
+        url: String,
+        bearer: String,
+        ca_bundle: Option<&str>,
+    ) -> Result<Self, String> {
         super::http_client::require_https(&url)?;
         Ok(Self {
             url,
