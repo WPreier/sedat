@@ -329,13 +329,13 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
     checks.push(check_allowlists(&cfg));
     checks.extend(probe_upstreams(&cfg));
 
-    // PQC: aws-lc-rs default provider must offer hybrid X25519MLKEM768.
+    // Capability only; this does not prove a negotiated group or peer authentication.
     let pq = crate::tls::offers_hybrid_pq_kx();
     checks.push(check(
         "tls_pq_kx",
         pq,
         if pq {
-            "X25519MLKEM768 offered (aws-lc-rs)".to_string()
+            format!("X25519MLKEM768 capability; required={:?}; negotiation/authentication unverified", crate::tls::configured_pq_kex())
         } else {
             "hybrid PQ KEX missing — expected aws-lc-rs provider".to_string()
         },

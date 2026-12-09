@@ -18,11 +18,11 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use arc_swap::ArcSwap;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::ServerConfig;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 use tracing::{info, warn};
 
@@ -100,29 +100,37 @@ use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 
-/// Hot-swappable TLS acceptor.
+/// Hot-swappable TLS acceptor. One snapshot is shared by TCP and QUIC.
 #[derive(Clone)]
 pub struct TlsState {
-    /// Current server config.
-    pub config: Arc<ArcSwap<ServerConfig>>,
+    config: watch::Sender<Arc<ServerConfig>>,
 }
 
 impl TlsState {
     /// Build from rustls ServerConfig.
     pub fn new(server: ServerConfig) -> Self {
-        Self {
-            config: Arc::new(ArcSwap::from_pointee(server)),
-        }
+        let (config, _) = watch::channel(Arc::new(server));
+        Self { config }
     }
 
-    /// Replace certificate/key material (keeps previous if caller fails before swap).
+    /// Replace the TLS snapshot and notify all connection handlers.
     pub fn swap(&self, server: ServerConfig) {
-        self.config.store(Arc::new(server));
+        self.config.send_replace(Arc::new(server));
+    }
+
+    /// Current TLS snapshot.
+    pub fn snapshot(&self) -> Arc<ServerConfig> {
+        Arc::clone(&self.config.borrow())
+    }
+
+    /// Watch for certificate or security configuration changes.
+    pub fn subscribe(&self) -> watch::Receiver<Arc<ServerConfig>> {
+        self.config.subscribe()
     }
 
     /// Current acceptor snapshot.
     pub fn acceptor(&self) -> TlsAcceptor {
-        TlsAcceptor::from(self.config.load_full())
+        TlsAcceptor::from(self.snapshot())
     }
 }
 
@@ -227,76 +235,90 @@ pub async fn serve_https(
             };
             let (stream, client_before_tls) = accepted;
             let idle = state.limiter.request_timeout();
-            let acceptor = tls.acceptor();
-            let mut tls_stream = match acceptor.accept(stream).await {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::debug!(error = %e, %peer, "TLS handshake failed");
-                    return;
-                }
-            };
-            // PP2-over-TLS: parse PROXY on the decrypted stream after handshake.
-            let after = match apply_inbound_after_tls(
-                &mut tls_stream,
-                peer,
-                pp.inbound_enabled,
-                &pp.inbound_allowlist,
-                &pp.inbound_placement,
-            )
-            .await
-            {
-                Ok(Ok(v)) => v,
-                Ok(Err(reason)) => {
-                    warn!(
-                        %peer,
-                        reason = reason.as_str(),
-                        "rejected inbound PROXY after TLS"
-                    );
-                    state
-                        .audit
-                        .emit_proxy_reject(&peer.to_string(), reason.as_str(), "after_tls");
-                    return;
-                }
-                Err(e) => {
-                    tracing::debug!(error = %e, %peer, "post-TLS PROXY probe failed");
-                    return;
-                }
-            };
-            // after_tls: trust post-handshake PROXY rewrite; otherwise keep pre-TLS client.
-            let client = if pp.inbound_placement == "after_tls" && pp.inbound_enabled {
-                after.0
-            } else {
-                client_before_tls
-            };
-            let leftover = after.1;
-            let (_, server_conn) = tls_stream.get_ref();
-            let sni = server_conn.server_name().map(|s| s.to_string());
-            let alpn = server_conn
-                .alpn_protocol()
-                .map(|p| String::from_utf8_lossy(p).into_owned());
-            let io = TokioIo::new(PrefixedIo::new(tls_stream, leftover));
-            let svc = service_fn(move |req| {
-                let state = state.clone();
-                let sni = sni.clone();
-                async move { handle_request(req, client, state, sni).await }
-            });
-            let serve = async {
-                if alpn.as_deref() == Some("h2") {
-                    http2::Builder::new(TokioExecutor::new())
-                        .serve_connection(io, svc)
-                        .await
-                        .map_err(io::Error::other)
+            let mut rotation = tls.subscribe();
+            let acceptor = TlsAcceptor::from(Arc::clone(&rotation.borrow_and_update()));
+            let connection = async move {
+                let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        tracing::debug!(error = %e, %peer, "TLS handshake failed");
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::debug!(%peer, "TLS handshake timed out");
+                        return;
+                    }
+                };
+                // PP2-over-TLS: parse PROXY on the decrypted stream after handshake.
+                let after = match apply_inbound_after_tls(
+                    &mut tls_stream,
+                    peer,
+                    pp.inbound_enabled,
+                    &pp.inbound_allowlist,
+                    &pp.inbound_placement,
+                )
+                .await
+                {
+                    Ok(Ok(v)) => v,
+                    Ok(Err(reason)) => {
+                        warn!(
+                            %peer,
+                            reason = reason.as_str(),
+                            "rejected inbound PROXY after TLS"
+                        );
+                        state
+                            .audit
+                            .emit_proxy_reject(&peer.to_string(), reason.as_str(), "after_tls");
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::debug!(error = %e, %peer, "post-TLS PROXY probe failed");
+                        return;
+                    }
+                };
+                // after_tls: trust post-handshake PROXY rewrite; otherwise keep pre-TLS client.
+                let client = if pp.inbound_placement == "after_tls" && pp.inbound_enabled {
+                    after.0
                 } else {
-                    http1::Builder::new()
-                        .serve_connection(io, svc)
-                        .await
-                        .map_err(io::Error::other)
+                    client_before_tls
+                };
+                let leftover = after.1;
+                let (_, server_conn) = tls_stream.get_ref();
+                let sni = server_conn.server_name().map(|s| s.to_string());
+                let alpn = server_conn
+                    .alpn_protocol()
+                    .map(|p| String::from_utf8_lossy(p).into_owned());
+                let io = TokioIo::new(PrefixedIo::new(tls_stream, leftover));
+                let svc = service_fn(move |req| {
+                    let state = state.clone();
+                    let sni = sni.clone();
+                    async move { handle_request(req, client, state, sni).await }
+                });
+                let serve = async {
+                    if alpn.as_deref() == Some("h2") {
+                        http2::Builder::new(TokioExecutor::new())
+                            .serve_connection(io, svc)
+                            .await
+                            .map_err(io::Error::other)
+                    } else {
+                        http1::Builder::new()
+                            .serve_connection(io, svc)
+                            .await
+                            .map_err(io::Error::other)
+                    }
+                };
+                match tokio::time::timeout(idle, serve).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::debug!(error = %e, %peer, "HTTPS connection closed"),
+                    Err(_) => tracing::debug!(%peer, "HTTPS connection idle/request timeout"),
                 }
             };
-            match tokio::time::timeout(idle, serve).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(error = %e, %peer, "HTTPS connection closed"),
-                Err(_) => tracing::debug!(%peer, "HTTPS connection idle/request timeout"),
+            tokio::select! {
+                biased;
+                _ = rotation.changed() => {
+                    tracing::debug!(%peer, "TLS snapshot changed; closing connection");
+                }
+                _ = connection => {}
             }
         });
     }
@@ -365,6 +387,18 @@ mod tests {
         let (cert, key) = generate_self_signed("localhost").unwrap();
         let cfg = server_config_from_pem(&cert, &key).unwrap();
         assert!(!cfg.alpn_protocols.is_empty());
+    }
+
+    #[test]
+    fn tls_rotation_notifies_subscribers() {
+        let (cert, key) = generate_self_signed("localhost").unwrap();
+        let state = TlsState::new(server_config_from_pem(&cert, &key).unwrap());
+        let mut subscriber = state.subscribe();
+        let old = Arc::clone(&subscriber.borrow_and_update());
+        let (cert, key) = generate_self_signed("localhost").unwrap();
+        state.swap(server_config_from_pem(&cert, &key).unwrap());
+        assert!(subscriber.has_changed().unwrap());
+        assert!(!Arc::ptr_eq(&old, &state.snapshot()));
     }
 
     #[test]

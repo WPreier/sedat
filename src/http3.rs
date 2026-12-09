@@ -53,40 +53,87 @@ pub async fn serve_http3(
         use quinn::Endpoint;
 
         let active = Arc::new(AtomicUsize::new(0));
-        // Snapshot TLS material; ALPN must be `h3` for QUIC (TCP path keeps h2/http1.1).
-        let mut server_crypto = (*tls.config.load_full()).clone();
-        server_crypto.alpn_protocols = vec![b"h3".to_vec()];
-        let quic_cfg = quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto)
-            .map_err(|e| std::io::Error::other(format!("{e}")))?;
-        let mut server_cfg = quinn::ServerConfig::with_crypto(Arc::new(quic_cfg));
-        if let Some(transport) = Arc::get_mut(&mut server_cfg.transport) {
-            transport.max_concurrent_bidi_streams((limits.max_h3_streams() as u32).into());
-            transport.max_concurrent_uni_streams(32u32.into());
-        }
+        let build_quic = |snapshot: &Arc<rustls::ServerConfig>| -> std::io::Result<quinn::ServerConfig> {
+            let mut crypto = (**snapshot).clone();
+            crypto.alpn_protocols = vec![b"h3".to_vec()];
+            let quic = quinn::crypto::rustls::QuicServerConfig::try_from(crypto)
+                .map_err(|e| std::io::Error::other(format!("{e}")))?;
+            let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(quic));
+            if let Some(transport) = Arc::get_mut(&mut cfg.transport) {
+                transport.max_concurrent_bidi_streams((limits.max_h3_streams() as u32).into());
+                transport.max_concurrent_uni_streams(32u32.into());
+            }
+            Ok(cfg)
+        };
 
-        let endpoint = Endpoint::server(server_cfg, addr)?;
+        let mut snapshot = tls.snapshot();
+        let mut current = Arc::new(build_quic(&snapshot)?);
+        let endpoint = Endpoint::server((*current).clone(), addr)?;
         info!(%addr, "HTTP/3 QUIC endpoint ready");
 
-        while let Some(connecting) = endpoint.accept().await {
+        while let Some(incoming) = endpoint.accept().await {
             let cur = active.fetch_add(1, Ordering::SeqCst);
             if cur >= max {
                 active.fetch_sub(1, Ordering::SeqCst);
+                incoming.refuse();
                 warn!("HTTP/3 connection limit reached");
                 continue;
             }
+
+            // Select the current TLS snapshot before starting each handshake.
+            let mut rotation = tls.subscribe();
+            let latest = Arc::clone(&rotation.borrow_and_update());
+            if !Arc::ptr_eq(&snapshot, &latest) {
+                match build_quic(&latest) {
+                    Ok(cfg) => {
+                        endpoint.set_server_config(Some(cfg.clone()));
+                        current = Arc::new(cfg);
+                        snapshot = latest;
+                    }
+                    Err(e) => {
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        incoming.refuse();
+                        warn!(error = %e, "QUIC TLS snapshot rejected");
+                        continue;
+                    }
+                }
+            }
+            let connecting = match incoming.accept_with(Arc::clone(&current)) {
+                Ok(connecting) => connecting,
+                Err(e) => {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    debug!(error = %e, "QUIC accept failed");
+                    continue;
+                }
+            };
             let active = active.clone();
             let state = state.clone();
             let limits = limits.clone();
             tokio::spawn(async move {
-                match connecting.await {
-                    Ok(conn) => {
+                let connected = tokio::select! {
+                    biased;
+                    _ = rotation.changed() => None,
+                    result = connecting => Some(result),
+                };
+                match connected {
+                    Some(Ok(conn)) => {
                         let peer = conn.remote_address();
+                        let close = conn.clone();
                         debug!(%peer, "h3 connection");
-                        if let Err(e) = drive_h3_connection(conn, peer, state, limits).await {
-                            debug!(%peer, error = %e, "h3 connection ended");
+                        tokio::select! {
+                            biased;
+                            _ = rotation.changed() => {
+                                close.close(0u32.into(), b"TLS snapshot changed");
+                            }
+                            result = drive_h3_connection(conn, peer, state, limits) => {
+                                if let Err(e) = result {
+                                    debug!(%peer, error = %e, "h3 connection ended");
+                                }
+                            }
                         }
                     }
-                    Err(e) => debug!(error = %e, "h3 handshake failed"),
+                    Some(Err(e)) => debug!(error = %e, "h3 handshake failed"),
+                    None => debug!("TLS snapshot changed during QUIC handshake"),
                 }
                 active.fetch_sub(1, Ordering::SeqCst);
             });
