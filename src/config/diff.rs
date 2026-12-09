@@ -160,6 +160,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
         &old.acme.directory,
         &new.acme.directory,
     );
+    push_opt(
+        &mut out,
+        "acme.ca_bundle",
+        old.acme.ca_bundle.as_deref(),
+        new.acme.ca_bundle.as_deref(),
+    );
     push(
         &mut out,
         "acme.domains",

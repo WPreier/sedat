@@ -166,6 +166,9 @@ pub struct AcmeConfig {
     /// `staging`, `production`, or directory URL.
     #[serde(default = "default_acme_dir")]
     pub directory: String,
+    /// Optional exclusive PEM trust bundle for the ACME HTTPS endpoint(s).
+    #[serde(default)]
+    pub ca_bundle: Option<String>,
     /// Account contact email.
     #[serde(default)]
     pub email: String,
@@ -227,6 +230,7 @@ impl Default for AcmeConfig {
         Self {
             enabled: false,
             directory: default_acme_dir(),
+            ca_bundle: None,
             email: String::new(),
             domains: Vec::new(),
             dns_provider: default_dns_provider(),

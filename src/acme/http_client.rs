@@ -11,92 +11,94 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! HTTP clients for ACME (Pebble tolerates private CA via custom verifier).
-
-use std::sync::Arc;
+//! Shared HTTPS transport for every ACME environment.
 
 use bytes::Bytes;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::rt::TokioExecutor;
-use instant_acme::{BodyWrapper, HttpClient};
+use instant_acme::HttpClient;
 
-/// Build an ACME HTTP client. For Pebble (private CA), TLS verification is relaxed.
-///
-/// `instant-acme` 0.8's Hyper client impl already sets User-Agent; we only need a
-/// TLS stack that accepts Pebble's private CA.
-pub fn acme_http_client(directory: &str) -> Result<Box<dyn HttpClient>, String> {
-    if directory.contains("14000") || directory.contains("pebble") {
-        Ok(Box::new(pebble_hyper_client()?))
-    } else {
-        Ok(Box::new(secure_hyper_client()?))
+/// Require an absolute HTTPS URI with an authority and no user credentials.
+pub(crate) fn require_https(url: &str) -> Result<(), String> {
+    let uri: http::Uri = url.parse().map_err(|_| "invalid HTTPS URI".to_string())?;
+    if uri.scheme_str() != Some("https")
+        || uri.host().is_none()
+        || uri.authority().is_some_and(|a| a.as_str().contains('@'))
+    {
+        return Err("ACME requires an absolute HTTPS URI without credentials".into());
     }
+    Ok(())
 }
 
-fn pebble_hyper_client(
-) -> Result<HyperClient<hyper_rustls::HttpsConnector<HttpConnector>, BodyWrapper<Bytes>>, String> {
+/// Build the same verified TLS connector for orders and renewal information.
+/// An explicit PEM bundle replaces, rather than augments, native roots.
+pub(crate) fn acme_https_connector(
+    ca_bundle: Option<&str>,
+) -> Result<hyper_rustls::HttpsConnector<HttpConnector>, String> {
     crate::tls::ensure_crypto_provider();
-    let tls = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoVerifier))
-        .with_no_client_auth();
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_tls_config(tls)
-        .https_or_http()
-        .enable_http1()
-        .enable_http2()
-        .build();
-    Ok(HyperClient::builder(TokioExecutor::new()).build(https))
+    let builder = hyper_rustls::HttpsConnectorBuilder::new();
+    let builder = match ca_bundle {
+        None => builder.with_native_roots().map_err(|e| e.to_string())?,
+        Some(path) => {
+            if path.trim().is_empty() {
+                return Err("ACME CA bundle path is empty".into());
+            }
+            let file = std::fs::File::open(path).map_err(|e| format!("ACME CA bundle: {e}"))?;
+            let mut reader = std::io::BufReader::new(file);
+            let mut roots = rustls::RootCertStore::empty();
+            for cert in rustls_pemfile::certs(&mut reader) {
+                roots
+                    .add(cert.map_err(|e| format!("ACME CA bundle: {e}"))?)
+                    .map_err(|e| format!("ACME CA bundle: {e}"))?;
+            }
+            if roots.is_empty() {
+                return Err("ACME CA bundle contains no trust anchors".into());
+            }
+            let tls = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            builder.with_tls_config(tls)
+        }
+    };
+    Ok(builder.https_only().enable_http1().enable_http2().build())
 }
 
-fn secure_hyper_client(
-) -> Result<HyperClient<hyper_rustls::HttpsConnector<HttpConnector>, BodyWrapper<Bytes>>, String> {
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_native_roots()
-        .map_err(|e| e.to_string())?
-        .https_only()
-        .enable_http1()
-        .enable_http2()
-        .build();
-    Ok(HyperClient::builder(TokioExecutor::new()).build(https))
+/// Build an ACME client using the native trust store.
+pub fn acme_http_client(directory: &str) -> Result<Box<dyn HttpClient>, String> {
+    acme_http_client_with_ca(directory, None)
 }
 
-#[derive(Debug)]
-struct NoVerifier;
+pub(crate) fn acme_http_client_with_ca(
+    directory: &str,
+    ca_bundle: Option<&str>,
+) -> Result<Box<dyn HttpClient>, String> {
+    require_https(directory)?;
+    let https = acme_https_connector(ca_bundle)?;
+    let client = HyperClient::builder(TokioExecutor::new()).build::<_, instant_acme::BodyWrapper<Bytes>>(https);
+    Ok(Box::new(client))
+}
 
-impl rustls::client::danger::ServerCertVerifier for NoVerifier {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_absolute_https() {
+        assert!(require_https("https://localhost:14000/dir").is_ok());
+        assert!(require_https("https://ca.example.invalid/dir").is_ok());
+        for url in ["http://localhost/dir", "/dir", "https://user@localhost/dir"] {
+            assert!(require_https(url).is_err());
+        }
     }
 
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::aws_lc_rs::default_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
+    #[test]
+    fn explicit_empty_or_missing_bundle_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("roots.pem");
+        let p = path.to_str().unwrap();
+        assert!(acme_https_connector(Some(p)).is_err());
+        std::fs::write(&path, b"").unwrap();
+        assert!(acme_https_connector(Some(p)).is_err());
     }
 }

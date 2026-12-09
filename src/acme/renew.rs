@@ -26,7 +26,7 @@ use super::ari::{
     certificate_id_from_pem, not_after_from_pem, random_jitter_01, schedule_renewal, sleep_until,
     RenewSchedule,
 };
-use super::ari_fetch::{fetch_ari_for_cert, fetch_renewal_info_base};
+use super::ari_fetch::{fetch_ari_for_cert_with_ca, fetch_renewal_info_base_with_ca};
 use super::dns::DnsProvider;
 use super::{directory_url, dns_from_config, persist_cert, AcmePaths};
 
@@ -270,11 +270,11 @@ impl AcmeManager {
     ) -> Result<Option<super::ari::AriWindow>, String> {
         let cfg = self.config_snapshot();
         let directory = directory_url(&cfg.directory);
-        let Some(base) = fetch_renewal_info_base(&directory).await? else {
+        let Some(base) = fetch_renewal_info_base_with_ca(&directory, cfg.ca_bundle.as_deref()).await? else {
             return Ok(None);
         };
         let cert_id = certificate_id_from_pem(cert_pem)?;
-        let (info, _retry) = fetch_ari_for_cert(&base, &cert_id).await?;
+        let (info, _retry) = fetch_ari_for_cert_with_ca(&base, &cert_id, cfg.ca_bundle.as_deref()).await?;
         Ok(Some(info.window))
     }
 }
@@ -303,19 +303,11 @@ async fn issue_certificate(
     };
     // instant-acme 0.8+: Challenge.token is #[serde(default)] so authorizations that
     // include token-less challenge types (newer Pebble dns-persist-01) still deserialize.
-    let (account, creds) = if directory.contains("14000") || directory.contains("pebble") {
-        let http = super::http_client::acme_http_client(directory)?;
-        Account::builder_with_http(http)
-            .create(&new_account, directory.to_string(), None)
-            .await
-            .map_err(|e| format!("ACME account (pebble): {e}"))?
-    } else {
-        Account::builder()
-            .map_err(|e| format!("ACME client: {e}"))?
-            .create(&new_account, directory.to_string(), None)
-            .await
-            .map_err(|e| format!("ACME account: {e}"))?
-    };
+    let http = super::http_client::acme_http_client_with_ca(directory, cfg.ca_bundle.as_deref())?;
+    let (account, creds) = Account::builder_with_http(http)
+        .create(&new_account, directory.to_string(), None)
+        .await
+        .map_err(|e| format!("ACME account: {e}"))?;
 
     if let Ok(json) = serde_json::to_string_pretty(&creds) {
         let _ = std::fs::write(&paths.account_path, json);

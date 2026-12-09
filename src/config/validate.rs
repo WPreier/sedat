@@ -265,6 +265,18 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
     }
 
     if cfg.acme.enabled {
+        let directory = crate::acme::directory_url(&cfg.acme.directory);
+        let uri = directory.parse::<http::Uri>().ok();
+        if !uri.as_ref().is_some_and(|u| {
+            u.scheme_str() == Some("https")
+                && u.host().is_some()
+                && !u.authority().is_some_and(|a| a.as_str().contains('@'))
+        }) {
+            return Err(err(find_line(source, "directory"), "acme.directory must resolve to an absolute HTTPS URI without credentials"));
+        }
+        if cfg.acme.ca_bundle.as_ref().is_some_and(|p| p.trim().is_empty()) {
+            return Err(err(find_line(source, "ca_bundle"), "acme.ca_bundle must not be empty"));
+        }
         if cfg.acme.domains.is_empty() {
             return Err(err(
                 find_line(source, "[acme]"),
