@@ -115,7 +115,7 @@ impl TlsState {
 
     /// Replace the TLS snapshot and notify all connection handlers.
     pub fn swap(&self, server: ServerConfig) {
-        self.config.send_replace(Arc::new(server));
+        let _ = self.config.send_replace(Arc::new(server));
     }
 
     /// Current TLS snapshot.

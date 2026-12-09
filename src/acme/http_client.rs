@@ -44,13 +44,10 @@ pub(crate) fn acme_https_connector(
             if path.trim().is_empty() {
                 return Err("ACME CA bundle path is empty".into());
             }
-            let file = std::fs::File::open(path).map_err(|e| format!("ACME CA bundle: {e}"))?;
-            let mut reader = std::io::BufReader::new(file);
+            let pem = std::fs::read(path).map_err(|e| format!("ACME CA bundle: {e}"))?;
             let mut roots = rustls::RootCertStore::empty();
-            for cert in rustls_pemfile::certs(&mut reader) {
-                roots
-                    .add(cert.map_err(|e| format!("ACME CA bundle: {e}"))?)
-                    .map_err(|e| format!("ACME CA bundle: {e}"))?;
+            for cert in crate::tls::certs_from_pem(&pem).map_err(|e| format!("ACME CA bundle: {e}"))? {
+                roots.add(cert).map_err(|e| format!("ACME CA bundle: {e}"))?;
             }
             if roots.is_empty() {
                 return Err("ACME CA bundle contains no trust anchors".into());

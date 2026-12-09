@@ -64,9 +64,9 @@ async fn acme_private_ca_and_real_dns01() {
     let key = std::fs::read(&paths.key_path).unwrap();
     let server = sedat::tls::server_config_from_pem(&cert, &key).unwrap();
     let mut roots = rustls::RootCertStore::empty();
-    let mut bundle = std::io::BufReader::new(std::fs::File::open(required("SEDAT_TEST_ISSUER_CA_BUNDLE")).unwrap());
-    for cert in rustls_pemfile::certs(&mut bundle) {
-        roots.add(cert.unwrap()).unwrap();
+    let bundle = std::fs::read(required("SEDAT_TEST_ISSUER_CA_BUNDLE")).unwrap();
+    for cert in sedat::tls::certs_from_pem(&bundle).unwrap() {
+        roots.add(cert).unwrap();
     }
     assert!(!roots.is_empty());
     let client = rustls::ClientConfig::builder()
