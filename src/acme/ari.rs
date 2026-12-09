@@ -87,21 +87,22 @@ pub fn parse_renewal_info_json(body: &str) -> Result<AriInfo, String> {
 }
 
 fn parse_rfc3339(s: &str) -> Result<SystemTime, String> {
-    let dt = chrono::DateTime::parse_from_rfc3339(s).map_err(|e| format!("ARI time `{s}`: {e}"))?;
-    let secs = dt.timestamp();
+    let ts: jiff::Timestamp = s
+        .parse()
+        .map_err(|e| format!("ARI time `{s}`: {e}"))?;
+    let secs = ts.as_second();
     if secs < 0 {
         return Err(format!("ARI time `{s}` before Unix epoch"));
     }
-    let nanos = dt.timestamp_subsec_nanos();
-    Ok(UNIX_EPOCH + Duration::new(secs as u64, nanos))
+    let nanos = ts.subsec_nanosecond();
+    Ok(UNIX_EPOCH + Duration::new(secs as u64, nanos as u32))
 }
 
 /// First PEM certificate → ARI certificate identifier (`aki.serial`, base64url).
 pub fn certificate_id_from_pem(cert_pem: &[u8]) -> Result<String, String> {
-    let mut reader = std::io::Cursor::new(cert_pem);
-    let der = rustls_pemfile::certs(&mut reader)
-        .next()
-        .ok_or_else(|| "no certificate in PEM".to_string())?
+    use rustls_pki_types::pem::PemObject;
+    use rustls_pki_types::CertificateDer;
+    let der = CertificateDer::from_pem_slice(cert_pem)
         .map_err(|e| format!("PEM cert: {e}"))?;
     certificate_id_from_der(der.as_ref())
 }
@@ -132,10 +133,9 @@ fn certificate_id_from_der(der: &[u8]) -> Result<String, String> {
 
 /// Leaf certificate `notAfter` as [`SystemTime`].
 pub fn not_after_from_pem(cert_pem: &[u8]) -> Result<SystemTime, String> {
-    let mut reader = std::io::Cursor::new(cert_pem);
-    let der = rustls_pemfile::certs(&mut reader)
-        .next()
-        .ok_or_else(|| "no certificate in PEM".to_string())?
+    use rustls_pki_types::pem::PemObject;
+    use rustls_pki_types::CertificateDer;
+    let der = CertificateDer::from_pem_slice(cert_pem)
         .map_err(|e| format!("PEM cert: {e}"))?;
     let (_, parsed) =
         parse_x509_certificate(der.as_ref()).map_err(|e| format!("x509 parse: {e}"))?;

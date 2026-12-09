@@ -477,7 +477,8 @@ impl AuditSink {
 }
 
 fn rfc3339_now() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    // jiff `Timestamp` Display is RFC 3339 (UTC, fractional seconds).
+    jiff::Timestamp::now().to_string()
 }
 
 fn open_append(path: &Path) -> std::io::Result<File> {

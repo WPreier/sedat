@@ -21,7 +21,7 @@ use std::sync::Arc;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
 
-use crate::tls::ensure_crypto_provider;
+use crate::tls::{certs_from_pem, ensure_crypto_provider, private_key_from_pem};
 
 /// PEM paths for optional upstream TLS client auth / custom CA.
 #[derive(Debug, Clone, Default)]
@@ -48,20 +48,11 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
         let ca_pem = fs::read(paths.ca.trim())?;
-        let mut reader = io::Cursor::new(ca_pem);
-        let mut added = 0usize;
-        for item in rustls_pemfile::certs(&mut reader) {
-            let der = item.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let cas = certs_from_pem(&ca_pem)?;
+        for der in cas {
             roots
                 .add(der)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            added += 1;
-        }
-        if added == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "upstream_mtls_ca contains no certificates",
-            ));
         }
     }
 
@@ -92,32 +83,11 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
 }
 
 fn load_certs(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
-    let pem = fs::read(path)?;
-    let mut reader = io::Cursor::new(pem);
-    let mut certs = Vec::new();
-    for item in rustls_pemfile::certs(&mut reader) {
-        certs.push(item.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?);
-    }
-    if certs.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "no certificates in upstream_mtls_cert",
-        ));
-    }
-    Ok(certs)
+    certs_from_pem(&fs::read(path)?)
 }
 
 fn load_private_key(path: &Path) -> io::Result<PrivateKeyDer<'static>> {
-    let pem = fs::read(path)?;
-    let mut reader = io::Cursor::new(pem);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "no private key in upstream_mtls_key",
-            )
-        })
+    private_key_from_pem(&fs::read(path)?)
 }
 
 #[cfg(test)]

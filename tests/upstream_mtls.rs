@@ -24,7 +24,6 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair};
-use rustls::pki_types::CertificateDer;
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use sedat::config::{
@@ -32,7 +31,7 @@ use sedat::config::{
     ServerConfig as SedatServer,
 };
 use sedat::proxy::{handle_request, ProxyState};
-use sedat::tls::ensure_crypto_provider;
+use sedat::tls::{certs_from_pem, ensure_crypto_provider, private_key_from_pem};
 use tempfile::tempdir;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -90,22 +89,15 @@ fn mint_mtls_material() -> MtlsMaterial {
 fn server_config_require_client(mat: &MtlsMaterial) -> Arc<ServerConfig> {
     ensure_crypto_provider();
     let mut roots = RootCertStore::empty();
-    let mut reader = std::io::Cursor::new(mat.ca_pem.as_bytes());
-    for item in rustls_pemfile::certs(&mut reader) {
-        roots.add(item.unwrap()).unwrap();
+    for der in certs_from_pem(mat.ca_pem.as_bytes()).unwrap() {
+        roots.add(der).unwrap();
     }
     let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
         .build()
         .unwrap();
 
-    let mut cert_reader = std::io::Cursor::new(mat.server_cert_pem.as_bytes());
-    let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cert_reader)
-        .map(|r| r.unwrap())
-        .collect();
-    let mut key_reader = std::io::Cursor::new(mat.server_key_pem.as_bytes());
-    let key = rustls_pemfile::private_key(&mut key_reader)
-        .unwrap()
-        .unwrap();
+    let certs = certs_from_pem(mat.server_cert_pem.as_bytes()).unwrap();
+    let key = private_key_from_pem(mat.server_key_pem.as_bytes()).unwrap();
 
     let mut cfg = ServerConfig::builder()
         .with_client_cert_verifier(verifier)

@@ -20,6 +20,19 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.16] – 2026-12-09
+
+### Security
+
+- Removed unmaintained crates from the direct dependency tree:
+  - `chrono` → **`jiff`** (audit timestamps, ACME ARI RFC 3339 parse;
+    RUSTSEC-2026-0543).
+  - `rustls-pemfile` → **`rustls-pki-types` `PemObject`** (TLS / mTLS / ARI
+    PEM load; RUSTSEC-2025-0134).
+- Bumped direct `webpki-roots` **0.26 → 1.0** (current CCADB roots; drops the
+  0.26 compatibility shim).
+- Documented dependency hygiene in `docs/SECURITY.md`.
+
 ## [0.2.15] – 2026-12-09
 
 ### Security
@@ -28,9 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
   RUSTSEC-2026-0659), `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592); yanked
   `pin-project-lite` 0.2.18 → 0.2.19 and `serde_core`/`serde_derive` → 1.0.230.
-- Still open (needs code changes, reported to the maintainer): `chrono`
-  unmaintained (RUSTSEC-2026-0543), `rustls-pemfile` unmaintained
-  (RUSTSEC-2025-0134).
+- Open at release time (closed in **0.2.16**): `chrono` unmaintained
+  (RUSTSEC-2026-0543), `rustls-pemfile` unmaintained (RUSTSEC-2025-0134).
 
 ### Fixed
 

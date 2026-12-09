@@ -57,6 +57,14 @@ Automated negative tests: `tests/attack_hygiene.rs`, `tests/h2_attack_corpus.rs`
 - **Post-quantum:** Hybrid KEX **`X25519MLKEM768`** via rustls **`aws-lc-rs`** (TLS 1.3) with classical leaf certs; LE PQ *certificates* later (MTCs ~2027). Selftest: `tls_pq_kx`. Details: **[PQC.md](PQC.md)**.
 - OCSP stapling: **not** a hard operational dependency (LE OCSP sunset).
 - Port 80: HTTPS redirect only (DNS-01 does not need HTTP-01).
+- PEM parse path uses **`rustls-pki-types` `PemObject`** (not the unmaintained `rustls-pemfile` crate).
+
+## Dependency hygiene
+
+- Prefer **maintained** crates for crypto, TLS, time, and trust anchors; unmaintained security-adjacent crates are not acceptable.
+- Wall-clock / RFC 3339: **`jiff`** (not `chrono`).
+- Public CA store: **`webpki-roots` 1.x** (current Mozilla CCADB snapshot).
+- Gate releases with `cargo deny` / `cargo audit` before bumping the patch version; fix advisories in-tree rather than shipping known-unmaintained deps.
 
 ## PROXY Protocol
 

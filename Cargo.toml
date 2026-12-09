@@ -1,6 +1,6 @@
 [package]
 name = "sedat"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2021"
 rust-version = "1.75"
 description = "Sovereign European Application Platform — high-security reverse proxy (companion to Seda)"
@@ -33,9 +33,8 @@ h2 = "0.4"
 # TLS — aws-lc-rs enables hybrid PQ KEX (X25519MLKEM768) by default
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tokio-rustls = "0.26"
-rustls-pemfile = "2.2"
 rustls-pki-types = "1.11"
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 
 # ACME (0.8+: Challenge.token optional — newer Pebble omits token on some challenges)
 instant-acme = { version = "0.8", default-features = false, features = ["hyper-rustls", "aws-lc-rs"] }
@@ -65,7 +64,7 @@ clap = { version = "4.5", features = ["derive"] }
 
 # Misc
 serde_json = "1.0"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 base64 = "0.22"
 x509-parser = "0.16"
 sha2 = "0.10"

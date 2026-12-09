@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::{Arc, Once};
 
 use arc_swap::ArcSwap;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::ServerConfig;
 use tokio::net::TcpListener;
@@ -95,25 +96,28 @@ pub fn load_server_config(cert_path: &Path, key_path: &Path) -> io::Result<Serve
     server_config_from_pem(&cert_pem, &key_pem)
 }
 
-/// Build ServerConfig from PEM bytes.
-pub fn server_config_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<ServerConfig> {
-    let mut certs = Vec::new();
-    let mut reader = io::Cursor::new(cert_pem);
-    for item in rustls_pemfile::certs(&mut reader) {
-        certs.push(item.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?);
-    }
+/// Parse one or more certificates from PEM bytes (`rustls-pki-types` PemObject).
+pub fn certs_from_pem(pem: &[u8]) -> io::Result<Vec<CertificateDer<'static>>> {
+    let certs: Result<Vec<_>, _> = CertificateDer::pem_slice_iter(pem).collect();
+    let certs = certs.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if certs.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "no certificates",
         ));
     }
+    Ok(certs)
+}
 
-    let mut key_reader = io::Cursor::new(key_pem);
-    let key = rustls_pemfile::private_key(&mut key_reader)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no private key"))?;
+/// Parse the first private key from PEM bytes (`rustls-pki-types` PemObject).
+pub fn private_key_from_pem(pem: &[u8]) -> io::Result<PrivateKeyDer<'static>> {
+    PrivateKeyDer::from_pem_slice(pem).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
 
+/// Build ServerConfig from PEM bytes.
+pub fn server_config_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<ServerConfig> {
+    let certs = certs_from_pem(cert_pem)?;
+    let key = private_key_from_pem(key_pem)?;
     build_server_config(certs, key)
 }
 
