@@ -318,11 +318,18 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                 ));
             }
         }
-        if cfg.acme.dns_provider == "webhook" && cfg.acme.dns_webhook_url.trim().is_empty() {
-            return Err(err(
-                find_line(source, "dns_webhook_url").max(find_line(source, "[acme]")),
-                "acme.dns_provider=webhook requires acme.dns_webhook_url",
-            ));
+        if cfg.acme.dns_provider == "webhook" {
+            let uri = cfg.acme.dns_webhook_url.parse::<http::Uri>().ok();
+            if !uri.as_ref().is_some_and(|u| {
+                u.scheme_str() == Some("https")
+                    && u.host().is_some()
+                    && !u.authority().is_some_and(|a| a.as_str().contains('@'))
+            }) {
+                return Err(err(find_line(source, "dns_webhook_url"), "DNS webhook requires an absolute HTTPS URI without credentials"));
+            }
+            if cfg.acme.dns_ca_bundle.as_ref().is_some_and(|p| p.trim().is_empty()) {
+                return Err(err(find_line(source, "dns_ca_bundle"), "acme.dns_ca_bundle must not be empty"));
+            }
         }
         if cfg.acme.dns_provider == "cloudflare" {
             let token_env = std::env::var("SEDAT_CLOUDFLARE_API_TOKEN")

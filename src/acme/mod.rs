@@ -123,7 +123,11 @@ pub fn dns_from_config(cfg: &AcmeConfig) -> Box<dyn DnsProvider> {
         }
         "webhook" => {
             let bearer = resolve_secret(WEBHOOK_BEARER_ENV, cfg.dns_webhook_bearer.as_deref());
-            match WebhookDnsProvider::new(cfg.dns_webhook_url.clone(), bearer) {
+            match WebhookDnsProvider::new_with_ca(
+                cfg.dns_webhook_url.clone(),
+                bearer,
+                cfg.dns_ca_bundle.as_deref(),
+            ) {
                 Ok(p) => Box::new(p),
                 Err(e) => Box::new(WebhookDnsProvider::with_transport(
                     cfg.dns_webhook_url.clone(),

@@ -75,14 +75,12 @@ pub struct HyperDnsTransport {
 impl HyperDnsTransport {
     /// Build a TLS-verifying HTTPS client.
     pub fn try_new() -> Result<Self, String> {
-        crate::tls::ensure_crypto_provider();
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_native_roots()
-            .map_err(|e| e.to_string())?
-            .https_or_http()
-            .enable_http1()
-            .enable_http2()
-            .build();
+        Self::try_new_with_ca(None)
+    }
+
+    /// Build the same verified HTTPS connector with an explicit optional trust bundle.
+    pub fn try_new_with_ca(ca_bundle: Option<&str>) -> Result<Self, String> {
+        let https = super::http_client::acme_https_connector(ca_bundle)?;
         Ok(Self {
             client: HyperClient::builder(TokioExecutor::new()).build(https),
         })
@@ -98,6 +96,7 @@ impl DnsHttpTransport for HyperDnsTransport {
         body: Option<String>,
     ) -> Pin<Box<dyn Future<Output = DnsHttpResult> + Send + 'a>> {
         Box::pin(async move {
+            super::http_client::require_https(url)?;
             let payload = body.unwrap_or_default();
             let mut builder = Request::builder().method(method).uri(url);
             for (k, v) in &headers {
@@ -467,10 +466,16 @@ pub struct WebhookDnsProvider {
 impl WebhookDnsProvider {
     /// Live provider with Hyper transport.
     pub fn new(url: String, bearer: String) -> Result<Self, String> {
+        Self::new_with_ca(url, bearer, None)
+    }
+
+    /// Live provider using an exclusive explicit CA bundle when configured.
+    pub fn new_with_ca(url: String, bearer: String, ca_bundle: Option<&str>) -> Result<Self, String> {
+        super::http_client::require_https(&url)?;
         Ok(Self {
             url,
             bearer,
-            http: Arc::new(HyperDnsTransport::try_new()?),
+            http: Arc::new(HyperDnsTransport::try_new_with_ca(ca_bundle)?),
         })
     }
 

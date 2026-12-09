@@ -196,6 +196,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
         &old.acme.dns_webhook_url,
         &new.acme.dns_webhook_url,
     );
+    push_opt(
+        &mut out,
+        "acme.dns_ca_bundle",
+        old.acme.dns_ca_bundle.as_deref(),
+        new.acme.dns_ca_bundle.as_deref(),
+    );
     push(
         &mut out,
         "acme.cloudflare_zone_id",

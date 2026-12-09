@@ -89,7 +89,7 @@ impl AcmeManager {
     /// Attempt full DNS-01 certificate obtain via `instant-acme`.
     ///
     /// On any failure, previous certificate remains active (fail-closed).
-    /// With Pebble + `PEBBLE_VA_ALWAYS_VALID=1`, the file DNS provider is enough for CI.
+    /// Local and remote CA orders use the same verified transport and DNS-01 procedure.
     pub async fn order_once(&self) -> Result<(), String> {
         let cfg = self.config_snapshot();
         if !cfg.enabled {
@@ -437,18 +437,9 @@ fn cert_is_bootstrap_placeholder(cert_path: &std::path::Path) -> bool {
     let Ok(x509) = cert.parse_x509() else {
         return true;
     };
-    let issuer = x509.issuer().to_string();
-    let subject = x509.subject().to_string();
-    // Self-signed bootstrap: issuer == subject. ACME leaves have a distinct CA issuer.
-    if issuer == subject {
-        return true;
-    }
-    let lower = issuer.to_ascii_lowercase();
-    !(lower.contains("let's encrypt")
-        || lower.contains("lets encrypt")
-        || lower.contains("isrg")
-        || lower.contains("pebble")
-        || lower.contains("staging"))
+    // Renewal scheduling only: self-issued or malformed material is a bootstrap
+    // candidate. An issuer name is never a trust decision or CA allowlist.
+    x509.issuer() == x509.subject()
 }
 
 #[cfg(test)]

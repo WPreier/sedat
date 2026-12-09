@@ -194,6 +194,9 @@ pub struct AcmeConfig {
     /// Webhook URL for `dns_provider = "webhook"` (required for that provider).
     #[serde(default)]
     pub dns_webhook_url: String,
+    /// Exclusive PEM trust bundle for the DNS webhook HTTPS endpoint.
+    #[serde(default)]
+    pub dns_ca_bundle: Option<String>,
     /// Optional bearer for webhook (`SEDAT_DNS_WEBHOOK_BEARER` wins when set).
     #[serde(default)]
     pub dns_webhook_bearer: Option<String>,
@@ -242,6 +245,7 @@ impl Default for AcmeConfig {
             cloudflare_api_token: None,
             cloudflare_zone_id: None,
             dns_webhook_url: String::new(),
+            dns_ca_bundle: None,
             dns_webhook_bearer: None,
             ari: default_acme_ari(),
             renew_days_before: default_renew_days_before(),
