@@ -34,9 +34,7 @@ use tokio_rustls::TlsConnector;
 
 use crate::config::ProxyProtocolConfig;
 
-use super::pool::{
-    max_attempts, method_retryable, ordered_attempts, UpstreamHealth,
-};
+use super::pool::{max_attempts, method_retryable, ordered_attempts, UpstreamHealth};
 use super::proxy_protocol::{encode_proxy_v1, encode_proxy_v2, ProxyVersion};
 use super::router::RouteMatch;
 use super::upstream_mtls::{build_upstream_client_config, UpstreamTlsPaths};
@@ -135,7 +133,7 @@ where
     B::Error: std::error::Error + Send + Sync + 'static,
 {
     let ordered = ordered_attempts(route, health).map_err(|_| ProxyError::AllUpstreamsDown)?;
-    let can_retry = method_retryable(&req.method(), &route.retry_methods);
+    let can_retry = method_retryable(req.method(), &route.retry_methods);
     // Total connect/forward attempts; with a pool, each retry prefers the next member.
     let tries = if can_retry {
         max_attempts(route.retry_max)
@@ -219,7 +217,10 @@ where
         }
         Err(last_err)
     } else {
-        let upstream_url = ordered.first().map(String::as_str).unwrap_or(&route.upstream);
+        let upstream_url = ordered
+            .first()
+            .map(String::as_str)
+            .unwrap_or(&route.upstream);
         match forward_once(
             &parts,
             body,
@@ -862,19 +863,16 @@ where
     .await?;
 
     // Cap header block similarly to request header limits (16 KiB default).
-    let (header_bytes, leftover) = match tokio::time::timeout(
-        response_timeout,
-        read_response_head(&mut stream, 16_384),
-    )
-    .await
-    {
-        Ok(r) => r?,
-        Err(_) => return Err(ProxyError::Timeout),
-    };
+    let (header_bytes, leftover) =
+        match tokio::time::timeout(response_timeout, read_response_head(&mut stream, 16_384)).await
+        {
+            Ok(r) => r?,
+            Err(_) => return Err(ProxyError::Timeout),
+        };
     let (code, headers, mode) = parse_status_and_headers(&header_bytes)?;
 
     // Retryable transport-class gateway statuses before any body reaches the client.
-    if abandon_gateway && matches!(code, 502 | 503 | 504) {
+    if abandon_gateway && matches!(code, 502..=504) {
         return Err(ProxyError::UpstreamGateway(code));
     }
 
@@ -889,14 +887,7 @@ where
         // Overall response_timeout still caps the whole pump; idle caps gaps.
         let _ = tokio::time::timeout(
             response_timeout,
-            pump_response_body(
-                stream,
-                leftover,
-                mode,
-                max_response_body,
-                response_idle,
-                tx,
-            ),
+            pump_response_body(stream, leftover, mode, max_response_body, response_idle, tx),
         )
         .await;
     });

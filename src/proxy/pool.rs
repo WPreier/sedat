@@ -103,13 +103,7 @@ impl UpstreamHealth {
     ///
     /// `fail_threshold` consecutive failures → down; `recover_threshold`
     /// consecutive successes while down → up. Active probes still call [`Self::set_up`].
-    pub fn observe(
-        &self,
-        upstream: &str,
-        ok: bool,
-        fail_threshold: u32,
-        recover_threshold: u32,
-    ) {
+    pub fn observe(&self, upstream: &str, ok: bool, fail_threshold: u32, recover_threshold: u32) {
         let fail_need = fail_threshold.max(1) as usize;
         let recover_need = recover_threshold.max(1) as usize;
         let entry = self
@@ -216,7 +210,7 @@ pub fn health_gating(route: &RouteMatch) -> bool {
 
 /// Ordered attempt list: healthy members first (policy order); empty if all down
 /// and health gating is enabled for the route.
-#[must_use]
+#[allow(clippy::result_unit_err)]
 pub fn ordered_attempts(route: &RouteMatch, health: &UpstreamHealth) -> Result<Vec<String>, ()> {
     let members = pool_members(route);
     if members.is_empty() {
@@ -231,11 +225,7 @@ pub fn ordered_attempts(route: &RouteMatch, health: &UpstreamHealth) -> Result<V
     if health_on && healthy.is_empty() {
         return Err(());
     }
-    let pool = if healthy.is_empty() {
-        members
-    } else {
-        healthy
-    };
+    let pool = if healthy.is_empty() { members } else { healthy };
     Ok(order_by_policy(
         &pool,
         &route.upstream_policy,
@@ -299,7 +289,10 @@ pub fn max_attempts(retry_max: u32) -> usize {
 }
 
 /// Background health probes for all configured pool members.
-pub async fn run_health_loop(config: Arc<arc_swap::ArcSwap<SedatConfig>>, health: Arc<UpstreamHealth>) {
+pub async fn run_health_loop(
+    config: Arc<arc_swap::ArcSwap<SedatConfig>>,
+    health: Arc<UpstreamHealth>,
+) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last: HashMap<String, Instant> = HashMap::new();
@@ -360,7 +353,9 @@ async fn probe_upstream(url: &str, method: &str, path: &str, timeout: Duration) 
 
     let fut = async {
         if m == "tcp" || m.is_empty() {
-            TcpStream::connect((host.as_str(), port)).await.map(|_| true)
+            TcpStream::connect((host.as_str(), port))
+                .await
+                .map(|_| true)
         } else {
             probe_http(&host, port, use_tls, &m, path).await
         }
@@ -381,9 +376,7 @@ async fn probe_http(
     let mut stream = TcpStream::connect((host, port)).await?;
     let path = if path.is_empty() { "/" } else { path };
     let verb = if method == "get" { "GET" } else { "HEAD" };
-    let req = format!(
-        "{verb} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
-    );
+    let req = format!("{verb} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     if use_tls {
         // Health over HTTPS without full rustls setup: TCP-only fallback for https.
         // Prefer `upstream_health_method = "tcp"` for TLS backends.
@@ -522,9 +515,6 @@ mod tests {
         assert!(method_retryable(&http::Method::GET, &[]));
         assert!(method_retryable(&http::Method::HEAD, &[]));
         assert!(!method_retryable(&http::Method::POST, &[]));
-        assert!(method_retryable(
-            &http::Method::POST,
-            &["POST".into()]
-        ));
+        assert!(method_retryable(&http::Method::POST, &["POST".into()]));
     }
 }

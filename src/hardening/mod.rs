@@ -402,6 +402,7 @@ pub fn watchdog_interval() -> Option<std::time::Duration> {
 }
 
 /// Write a notify payload to `$NOTIFY_SOCKET`. Returns `Ok(false)` when unset.
+#[allow(clippy::needless_return)] // returns sit in cfg-gated blocks
 fn sd_notify(payload: &str) -> std::io::Result<bool> {
     #[cfg(unix)]
     {

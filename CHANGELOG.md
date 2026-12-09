@@ -20,6 +20,28 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.15] – 2026-12-09
+
+### Security
+
+- Dependency updates (Cargo.lock only) for advisories reported by `cargo deny`:
+  `serde_json` 1.0.154 → 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
+  RUSTSEC-2026-0659), `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592); yanked
+  `pin-project-lite` 0.2.18 → 0.2.19 and `serde_core`/`serde_derive` → 1.0.230.
+- Still open (needs code changes, reported to the maintainer): `chrono`
+  unmaintained (RUSTSEC-2026-0543), `rustls-pemfile` unmaintained
+  (RUSTSEC-2025-0134).
+
+### Fixed
+
+- CI was red on `main` since 0.2.12 (step "Format"): `cargo fmt --all` applied
+  (formatting only). Seven new clippy lints of current stable Rust fixed
+  without behaviour change (`needless_return` allowed in cfg-gated
+  `sd_notify`, `502..=504` range, needless borrow, `unwrap_or`,
+  `result_unit_err` allowed on `ordered_attempts`).
+
+Change by Claude (Anthropic), requested by Wolfgang Preier, 2026-12-09.
+
 ## [0.2.14] – 2026-12-08
 
 ### Added

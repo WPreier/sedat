@@ -208,10 +208,7 @@ mod tests {
                 paths: vec![PathRoute {
                     prefix: "/".into(),
                     upstream: "http://127.0.0.1:1".into(),
-                    upstreams: vec![
-                        "http://127.0.0.1:1".into(),
-                        "http://127.0.0.1:2".into(),
-                    ],
+                    upstreams: vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()],
                     upstream_policy: "rr".into(),
                     retry_max: 2,
                     ..Default::default()

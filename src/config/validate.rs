@@ -396,10 +396,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
             if p.upstreams.len() > 32 {
                 return Err(err(
                     find_line(source, &p.prefix),
-                    format!(
-                        "routes path `{}` has more than 32 upstreams",
-                        p.prefix
-                    ),
+                    format!("routes path `{}` has more than 32 upstreams", p.prefix),
                 ));
             }
             let policy = p.upstream_policy.trim().to_ascii_lowercase();
@@ -443,10 +440,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
             if p.retry_methods.len() > 16 {
                 return Err(err(
                     find_line(source, &p.prefix),
-                    format!(
-                        "routes path `{}` has more than 16 retry_methods",
-                        p.prefix
-                    ),
+                    format!("routes path `{}` has more than 16 retry_methods", p.prefix),
                 ));
             }
             for m in &p.retry_methods {
@@ -1033,10 +1027,7 @@ upstream = "http://127.0.0.1:9080"
 max_body_bytes = 0
 "#;
         let err = parse_toml(toml).unwrap_err();
-        assert!(
-            err.to_string().contains("max_body_bytes"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("max_body_bytes"), "{err}");
     }
 
     #[test]
@@ -1108,31 +1099,16 @@ upstream = "http://127.0.0.1:9080"
 client_allowlist = ["backend.internal"]
 "#;
         let err = parse_toml(toml).unwrap_err();
-        assert!(
-            err.to_string().contains("client_allowlist"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("client_allowlist"), "{err}");
     }
 
     #[test]
     fn client_net_allowed_deny_and_allow() {
         let ip: IpAddr = "10.1.2.3".parse().unwrap();
         assert!(client_net_allowed(ip, &[], &[]));
-        assert!(!client_net_allowed(
-            ip,
-            &[],
-            &["10.0.0.0/8".into()]
-        ));
-        assert!(client_net_allowed(
-            ip,
-            &["10.0.0.0/8".into()],
-            &[]
-        ));
-        assert!(!client_net_allowed(
-            ip,
-            &["192.168.0.0/16".into()],
-            &[]
-        ));
+        assert!(!client_net_allowed(ip, &[], &["10.0.0.0/8".into()]));
+        assert!(client_net_allowed(ip, &["10.0.0.0/8".into()], &[]));
+        assert!(!client_net_allowed(ip, &["192.168.0.0/16".into()], &[]));
         // denylist wins even if also in allowlist
         assert!(!client_net_allowed(
             ip,
@@ -1146,16 +1122,8 @@ client_allowlist = ["backend.internal"]
         let mapped: IpAddr = "::ffff:10.1.2.3".parse().unwrap();
         let v4: IpAddr = "10.1.2.3".parse().unwrap();
         assert_eq!(canonical_ip(mapped), v4);
-        assert!(client_net_allowed(
-            mapped,
-            &["10.0.0.0/8".into()],
-            &[]
-        ));
-        assert!(!client_net_allowed(
-            mapped,
-            &[],
-            &["10.1.2.3".into()]
-        ));
+        assert!(client_net_allowed(mapped, &["10.0.0.0/8".into()], &[]));
+        assert!(!client_net_allowed(mapped, &[], &["10.1.2.3".into()]));
     }
 
     #[test]

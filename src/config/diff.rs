@@ -392,11 +392,7 @@ fn route_summary(cfg: &SedatConfig) -> String {
             let pool = if p.upstreams.is_empty() {
                 p.upstream.clone()
             } else {
-                format!(
-                    "[{}|{}]",
-                    p.upstream_policy,
-                    p.upstreams.join(",")
-                )
+                format!("[{}|{}]", p.upstream_policy, p.upstreams.join(","))
             };
             if p.upstream_health_interval_secs > 0 {
                 lim.push_str(&format!(
@@ -405,10 +401,7 @@ fn route_summary(cfg: &SedatConfig) -> String {
                 ));
             }
             if p.retry_max > 0 {
-                lim.push_str(&format!(
-                    " retry={}/{}ms",
-                    p.retry_max, p.retry_backoff_ms
-                ));
+                lim.push_str(&format!(" retry={}/{}ms", p.retry_max, p.retry_backoff_ms));
             }
             if let Some(r) = p.rate_limit_per_ip {
                 lim.push_str(&format!(" r_rate={r}"));

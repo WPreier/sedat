@@ -645,7 +645,7 @@ where
     let response_timeout = std::time::Duration::from_secs(
         route
             .response_timeout_secs
-            .unwrap_or_else(|| request_timeout.as_secs()),
+            .unwrap_or(request_timeout.as_secs()),
     );
     let response_idle = std::time::Duration::from_secs(
         route
