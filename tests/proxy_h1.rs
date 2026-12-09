@@ -563,10 +563,8 @@ async fn pool_retries_next_member_on_connect_fail() {
     drop(dead);
 
     let mut cfg = test_config(&format!("http://{dead_addr}"));
-    cfg.routes.hosts[0].paths[0].upstreams = vec![
-        format!("http://{dead_addr}"),
-        format!("http://{good_addr}"),
-    ];
+    cfg.routes.hosts[0].paths[0].upstreams =
+        vec![format!("http://{dead_addr}"), format!("http://{good_addr}")];
     cfg.routes.hosts[0].paths[0].upstream_policy = "first".into();
     cfg.routes.hosts[0].paths[0].retry_max = 1;
     let state = ProxyState::new(cfg);

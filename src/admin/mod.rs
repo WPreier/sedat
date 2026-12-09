@@ -594,11 +594,8 @@ fn format_status(state: &AdminState) -> String {
 fn format_upstreams(state: &AdminState) -> String {
     let cfg = state.config.load();
     let configured = configured_upstreams(&cfg);
-    let snap: std::collections::BTreeMap<_, _> = state
-        .upstream_health
-        .snapshot()
-        .into_iter()
-        .collect();
+    let snap: std::collections::BTreeMap<_, _> =
+        state.upstream_health.snapshot().into_iter().collect();
     let mut out = format!("OK upstreams n={}\n", configured.len());
     for u in &configured {
         let up = snap.get(u).copied().unwrap_or(true);

@@ -108,10 +108,7 @@ fn template_sedat_at_service_has_instance_config_and_shared_paths() {
         "StateDirectory=sedat/%i",
         "ReadWritePaths=/var/lib/sedat /run/sedat",
     ] {
-        assert!(
-            text.contains(key),
-            "deploy/sedat@.service missing `{key}`"
-        );
+        assert!(text.contains(key), "deploy/sedat@.service missing `{key}`");
     }
     assert!(
         text.contains("--config /etc/sedat/instances/%i.toml"),

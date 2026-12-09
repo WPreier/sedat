@@ -214,7 +214,10 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
             if p.is_empty() {
                 None
             } else {
-                Path::new(p).parent().map(PathBuf::from).filter(|x| !x.as_os_str().is_empty())
+                Path::new(p)
+                    .parent()
+                    .map(PathBuf::from)
+                    .filter(|x| !x.as_os_str().is_empty())
             }
         };
         let rw_owned: Vec<PathBuf> = admin_parent
