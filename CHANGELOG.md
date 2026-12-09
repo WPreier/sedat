@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- CI was red on `main` since 0.2.12 (step "Format"): `cargo fmt --all` applied
+- CI was red on `main` (step "Format", at least since 2026-12-08): `cargo fmt --all` applied
   (formatting only). Seven new clippy lints of current stable Rust fixed
   without behaviour change (`needless_return` allowed in cfg-gated
   `sd_notify`, `502..=504` range, needless borrow, `unwrap_or`,
