@@ -338,7 +338,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
             }) {
                 return Err(err(
                     find_line(source, "dns_webhook_url"),
-                    "DNS webhook requires an absolute HTTPS URI without credentials",
+                    "acme.dns_webhook_url requires an absolute HTTPS URI without credentials",
                 ));
             }
             if cfg
@@ -976,6 +976,34 @@ upstream = "http://127.0.0.1:9080"
 "#;
         let err = parse_toml(toml).unwrap_err();
         assert!(err.to_string().contains("dns_webhook_url"), "{err}");
+    }
+
+    #[test]
+    fn rejects_insecure_webhook_urls() {
+        for url in [
+            "http://hooks.example/dns",
+            "/dns",
+            "https://user@hooks.example/dns",
+        ] {
+            let config = format!(
+                r#"
+schema_version = 1
+[acme]
+enabled = true
+directory = "staging"
+domains = ["example.com"]
+dns_provider = "webhook"
+dns_webhook_url = "{url}"
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+"#
+            );
+            let err = parse_toml(&config).unwrap_err();
+            assert!(err.to_string().contains("dns_webhook_url"), "{err}");
+        }
     }
 
     #[test]
