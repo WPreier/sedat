@@ -131,6 +131,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
 
     push(
         &mut out,
+        "tls.require_pq_kex",
+        &old.tls.require_pq_kex.to_string(),
+        &new.tls.require_pq_kex.to_string(),
+    );
+    push(
+        &mut out,
         "tls.enabled",
         &old.tls.enabled.to_string(),
         &new.tls.enabled.to_string(),

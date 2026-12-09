@@ -16,7 +16,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Once};
+use std::sync::{Arc, OnceLock};
 
 use arc_swap::ArcSwap;
 use rustls::pki_types::pem::PemObject;
@@ -26,30 +26,67 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tracing::{info, warn};
 
-static INSTALL_CRYPTO: Once = Once::new();
+// The provider and its KEX policy are immutable for this process.
+static INSTALL_CRYPTO: OnceLock<Result<bool, String>> = OnceLock::new();
 
-/// Install the process-wide rustls crypto provider (`aws-lc-rs`).
-///
-/// The aws-lc-rs default prefers hybrid post-quantum key exchange
-/// (`X25519MLKEM768`) with classical fallbacks. Safe to call repeatedly.
-pub fn ensure_crypto_provider() {
-    INSTALL_CRYPTO.call_once(|| {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    });
+fn crypto_provider(require_pq_kex: bool) -> Result<rustls::crypto::CryptoProvider, String> {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if require_pq_kex {
+        // Explicit interoperable hybrid group; no classical-only group or TLS 1.2 suite.
+        // This is a key-exchange policy, not a certificate authentication policy.
+        provider.kx_groups = rustls::crypto::aws_lc_rs::ALL_KX_GROUPS
+            .iter()
+            .copied()
+            .filter(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+            .collect();
+        provider
+            .cipher_suites
+            .retain(|suite| matches!(suite, rustls::SupportedCipherSuite::Tls13(_)));
+        if provider.kx_groups.is_empty() || provider.cipher_suites.is_empty() {
+            return Err("required hybrid KEX or TLS 1.3 cipher suite unavailable".into());
+        }
+    }
+    Ok(provider)
 }
 
-/// Whether the installed provider offers hybrid PQ key exchange (`X25519MLKEM768`).
+fn install_crypto_provider(require_pq_kex: bool) -> Result<bool, String> {
+    crypto_provider(require_pq_kex)?
+        .install_default()
+        .map_err(|_| "a different process-wide TLS provider was installed first".to_string())?;
+    Ok(require_pq_kex)
+}
+
+/// Configure the provider before any TLS work. Conflicts fail closed.
+pub fn configure_crypto_provider(require_pq_kex: bool) -> io::Result<()> {
+    match INSTALL_CRYPTO.get_or_init(|| install_crypto_provider(require_pq_kex)) {
+        Ok(actual) if *actual == require_pq_kex => Ok(()),
+        Ok(_) => Err(io::Error::other("TLS key-exchange policy requires a process restart")),
+        Err(error) => Err(io::Error::other(error.clone())),
+    }
+}
+
+/// Report the process's installed KEX policy, if initialized.
+#[must_use]
+pub fn configured_pq_kex() -> Option<bool> {
+    INSTALL_CRYPTO.get().and_then(|r| r.as_ref().ok()).copied()
+}
+
+/// Ensure the provider exists for library users; never overwrite a configured policy.
+pub fn ensure_crypto_provider() {
+    if let Err(error) = INSTALL_CRYPTO.get_or_init(|| install_crypto_provider(false)) {
+        panic!("TLS provider initialization failed: {error}");
+    }
+}
+
+/// Capability only: does the installed provider include the exact hybrid group?
 #[must_use]
 pub fn offers_hybrid_pq_kx() -> bool {
     ensure_crypto_provider();
-    rustls::crypto::CryptoProvider::get_default()
-        .map(|p| {
-            p.kx_groups.iter().any(|g| {
-                let name = format!("{:?}", g.name());
-                name.contains("X25519MLKEM768") || name.contains("MLKEM768")
-            })
-        })
-        .unwrap_or(false)
+    rustls::crypto::CryptoProvider::get_default().is_some_and(|p| {
+        p.kx_groups
+            .iter()
+            .any(|g| g.name() == rustls::NamedGroup::X25519MLKEM768)
+    })
 }
 
 use crate::config::SedatConfig;
@@ -328,6 +365,15 @@ mod tests {
         let (cert, key) = generate_self_signed("localhost").unwrap();
         let cfg = server_config_from_pem(&cert, &key).unwrap();
         assert!(!cfg.alpn_protocols.is_empty());
+    }
+
+    #[test]
+    fn required_pq_kex_filters_classical_groups_and_tls12_suites() {
+        let p = crypto_provider(true).unwrap();
+        assert_eq!(p.kx_groups.len(), 1);
+        assert_eq!(p.kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
+        assert!(!p.cipher_suites.is_empty());
+        assert!(p.cipher_suites.iter().all(|s| matches!(s, rustls::SupportedCipherSuite::Tls13(_))));
     }
 
     #[test]

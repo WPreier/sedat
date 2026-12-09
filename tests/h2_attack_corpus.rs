@@ -39,6 +39,7 @@ fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
             ..Default::default()
         },
         tls: TlsConfig {
+            require_pq_kex: false,
             enabled: true,
             cert_path: None,
             key_path: None,

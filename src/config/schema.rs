@@ -146,6 +146,10 @@ impl Default for ServerConfig {
 /// `[tls]` table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TlsConfig {
+    /// Require hybrid PQ key exchange for all process rustls default-provider connections.
+    /// Does not by itself establish post-quantum authentication.
+    #[serde(default)]
+    pub require_pq_kex: bool,
     /// Enable TLS listener.
     #[serde(default)]
     pub enabled: bool,

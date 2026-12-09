@@ -101,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     logging::init(&active.config.logging.level);
-    sedat::tls::ensure_crypto_provider();
+    sedat::tls::configure_crypto_provider(active.config.tls.require_pq_kex)?;
 
     if cli.validate {
         println!(
