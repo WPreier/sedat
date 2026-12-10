@@ -116,7 +116,7 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | Pingora backend | Rejected for MVP |
 | OCSP stapling as hard requirement | LE OCSP sunset |
 
-## Still open (0.2.17)
+## Still open (0.2.18)
 
 Authoritative list: [STATUS.md](STATUS.md).
 

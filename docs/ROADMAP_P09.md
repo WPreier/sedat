@@ -130,7 +130,7 @@ Suggested implementation order: **5 → 7 → 6 → 2 → 1 → 4 → 3** (admin
 
 ## Extra ideas (proposed during P09)
 
-These were **out of P09 scope**. Disposition as of 0.2.17: **E1–E8 done** in
+These were **out of P09 scope**. Disposition as of 0.2.18: **E1–E8 done** in
 P10–P13, **E9 rejected**. See [IDEAS.md](IDEAS.md) and [STATUS.md](STATUS.md).
 
 | # | Idea | Rationale |

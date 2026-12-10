@@ -182,6 +182,20 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
     }
 
+    // systemd StateDirectory= with User=root resets this directory to root:root
+    // on every start. Hand only the directory inode to the drop user. Do not
+    // walk children: a root-owned secret in this tree must stay root-owned.
+    #[cfg(unix)]
+    if let Some(ref user) = cfg.server.user {
+        let state_dir = std::path::Path::new(&cfg.server.state_dir);
+        chown_path_to_user(state_dir, user, cfg.server.group.as_deref()).map_err(|e| {
+            anyhow::anyhow!(
+                "chown state_dir {} to {user} failed: {e}",
+                state_dir.display()
+            )
+        })?;
+    }
+
     // Privilege drop after bind, then optional Landlock/seccomp sandbox.
     match hardening::drop_privileges(&cfg.server)? {
         hardening::DropResult::Dropped { user } => info!(user, "running unprivileged"),
@@ -378,7 +392,9 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Best-effort `chown` so the dropped user can create the admin Unix socket.
+/// `chown` of one inode so the dropped user can create files there.
+///
+/// Children are left unchanged.
 #[cfg(unix)]
 fn chown_path_to_user(
     path: &std::path::Path,
@@ -414,4 +430,39 @@ fn chown_path_to_user(
     )
     .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::chown_path_to_user;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn chown_unknown_user_fails() {
+        let err = chown_path_to_user(std::path::Path::new("."), "sedat-no-such-user", None)
+            .expect_err("unknown user");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn chown_directory_leaves_child_owner() {
+        if nix::unistd::geteuid().as_raw() != 0 {
+            return;
+        }
+        let Ok(Some(nobody)) = nix::unistd::User::from_name("nobody") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("sedat-chown-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let child = root.join("secret");
+        fs::write(&child, b"x").unwrap();
+        let before = fs::metadata(&child).unwrap().uid();
+        chown_path_to_user(&root, "nobody", None).unwrap();
+        let dir_uid = fs::metadata(&root).unwrap().uid();
+        let after = fs::metadata(&child).unwrap().uid();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(dir_uid, nobody.uid.as_raw());
+        assert_eq!(after, before);
+    }
 }

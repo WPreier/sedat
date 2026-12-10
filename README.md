@@ -40,7 +40,7 @@ Internet → SeDat (TLS, h1/h2/h3*, ACME DNS-01, Limits)
 
 ## Status
 
-**0.2.17** — Phasen P0–P17 und die Proxy-Erweiterungen bis v0.2.11 sind implementiert.
+**0.2.18** — Phasen P0–P17 und die Proxy-Erweiterungen bis v0.2.11 sind implementiert.
 Offene Freigabe und bewusst ausgelassene Punkte: [docs/STATUS.md](docs/STATUS.md).
 Primärplattform: **Linux**. Windows-Entwicklung über **WSL2** oder **Docker**.
 

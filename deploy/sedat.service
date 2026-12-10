@@ -27,7 +27,9 @@ RuntimeDirectory=sedat
 # Keep /run/sedat when stopping so a sibling sedat@… instance does not wipe admin.sock.
 RuntimeDirectoryPreserve=yes
 User=root
-# SeDat drops privileges via config server.user after bind
+# SeDat binds as root, chowns state_dir to server.user, then drops.
+# StateDirectory= resets /var/lib/sedat to root on every start; the process
+# corrects that directory inode before the drop.
 WatchdogSec=30
 Restart=on-failure
 RestartSec=2

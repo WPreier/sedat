@@ -20,6 +20,16 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.18] – 2026-12-10
+
+### Fixed
+
+- Before the privilege drop, chown `server.state_dir` to `server.user` and
+  `server.group`. systemd `StateDirectory=` with `User=root` resets that
+  directory to root on every start. Only the directory inode is changed;
+  files already inside it, including a root-owned ban-share secret, stay as
+  they are. Startup fails closed if the chown fails.
+
 ## [0.2.17] – 2026-12-10
 
 ### Changed

@@ -28,6 +28,8 @@ RuntimeDirectory=sedat
 # Shared with main `sedat.service`; preserve so restart does not unlink sibling sockets.
 RuntimeDirectoryPreserve=yes
 User=root
+# Same drop as sedat.service. StateDirectory=sedat/%i is reset to root each
+# start; the process chowns that instance directory to server.user first.
 WatchdogSec=30
 Restart=on-failure
 RestartSec=2

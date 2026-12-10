@@ -114,6 +114,11 @@ sudo chmod 640 /etc/sedat/sedat.toml
 sudo chown -R sedat:sedat /var/lib/sedat
 ```
 
+`StateDirectory=sedat` setzt `/var/lib/sedat` bei jedem Start wieder auf
+`root:root`. SeDat gibt vor dem Privilege-Drop nur dieses Verzeichnis an
+`server.user` / `server.group`. Dateien darin, etwa ein Ban-Share-Secret,
+bleiben unverändert.
+
 In der TOML:
 
 ```toml
