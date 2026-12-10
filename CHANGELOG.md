@@ -20,6 +20,18 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.17] – 2026-12-10
+
+### Changed
+
+- Documented the current product boundary in `docs/STATUS.md`: what is
+  implemented, what is still unqualified (ACME trust profile, PQ
+  authentication, live Let’s Encrypt staging, Seda binary, SBOM), and what
+  stays out of scope on purpose.
+- Corrected stale notes: README status, ban residual in the threat model,
+  P09 extra-idea disposition, Phase-8 ARI triage, and the pre-fix ACME
+  wildcard write-up (fixed since v0.1.45).
+
 ## [0.2.16] – 2026-12-09
 
 ### Security

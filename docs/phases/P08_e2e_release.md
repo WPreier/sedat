@@ -59,7 +59,7 @@ README status → MVP/Release-Kandidat; IDEAS triage below.
 | Item | Decision |
 |------|----------|
 | Landlock/seccomp | Done in P09 |
-| ARI | Later |
+| ARI | Done in P10.8 |
 | Prometheus | Done in P09 (admin/loopback) |
 | Windows service | Won't do |
 | Pingora | Won't do |

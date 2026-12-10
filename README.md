@@ -40,7 +40,9 @@ Internet → SeDat (TLS, h1/h2/h3*, ACME DNS-01, Limits)
 
 ## Status
 
-**MVP / Release-Kandidat** – Phasen P0–P8 implementiert. Primärplattform: **Linux**. Windows-Entwicklung über **WSL2** oder **Docker**.
+**0.2.17** — Phasen P0–P17 und die Proxy-Erweiterungen bis v0.2.11 sind implementiert.
+Offene Freigabe und bewusst ausgelassene Punkte: [docs/STATUS.md](docs/STATUS.md).
+Primärplattform: **Linux**. Windows-Entwicklung über **WSL2** oder **Docker**.
 
 ## Quick start
 
@@ -78,6 +80,7 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | Connection to Seda | [docs/CONNECTION.md](docs/CONNECTION.md) |
 | Decisions (ADR) | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Ideas / Roadmaps | [docs/IDEAS.md](docs/IDEAS.md) · [docs/phases/](docs/phases/) |
+| Stand und offene Punkte | [docs/STATUS.md](docs/STATUS.md) |
 
 Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.  
 Lokales Voll-Lab mit Seda + `ppc.at`: [examples/lab_ppc_at/](examples/lab_ppc_at/).
