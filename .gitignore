@@ -25,6 +25,7 @@ acme_account.json
 *.pem
 *.key
 !examples/**/*.pem
+!assets/tls/sedat.ppc.at.key
 !testdata/**/*
 
 # Logs / coverage
