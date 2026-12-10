@@ -32,7 +32,8 @@ pub async fn fetch_renewal_info_base(directory_url: &str) -> Result<Option<Strin
     fetch_renewal_info_base_with_ca(directory_url, None).await
 }
 
-pub(crate) async fn fetch_renewal_info_base_with_ca(
+/// Fetch the directory using an explicitly configured exclusive trust bundle, if supplied.
+pub async fn fetch_renewal_info_base_with_ca(
     directory_url: &str,
     ca_bundle: Option<&str>,
 ) -> Result<Option<String>, String> {
@@ -51,7 +52,8 @@ pub async fn fetch_ari_for_cert(
     fetch_ari_for_cert_with_ca(renewal_info_base, cert_id, None).await
 }
 
-pub(crate) async fn fetch_ari_for_cert_with_ca(
+/// Fetch renewal information using the same verified HTTPS transport and trust bundle.
+pub async fn fetch_ari_for_cert_with_ca(
     renewal_info_base: &str,
     cert_id: &str,
     ca_bundle: Option<&str>,

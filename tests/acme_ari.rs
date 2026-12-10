@@ -11,9 +11,10 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-//! P10.8: ACME ARI parse/schedule + mock directory/renewalInfo HTTP.
+//! P10.8: ACME ARI parse/schedule and verified HTTPS fixture with an explicit CA.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -24,16 +25,17 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair};
 use sedat::acme::{
-    certificate_id_from_pem, directory_renewal_info_url, fetch_ari_for_cert,
-    fetch_renewal_info_base, not_after_from_pem, parse_renewal_info_json, schedule_renewal,
-    RenewSchedule,
+    certificate_id_from_pem, directory_renewal_info_url, fetch_ari_for_cert_with_ca,
+    fetch_renewal_info_base, fetch_renewal_info_base_with_ca, not_after_from_pem,
+    parse_renewal_info_json, schedule_renewal, RenewSchedule,
 };
 use tokio::net::TcpListener;
 
-async fn spawn_ari_mock(cert_id: &str) -> (String, String) {
+async fn spawn_ari_mock(cert_id: &str, server: rustls::ServerConfig) -> (String, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let base = format!("http://{addr}");
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+    let base = format!("https://localhost:{}", addr.port());
     let dir_url = format!("{base}/dir");
     let ri_base = format!("{base}/ri");
     let dir_body = format!(
@@ -45,7 +47,11 @@ async fn spawn_ari_mock(cert_id: &str) -> (String, String) {
             let (stream, _) = listener.accept().await.unwrap();
             let dir_body = dir_body.clone();
             let ri_path = ri_path.clone();
+            let acceptor = acceptor.clone();
             tokio::spawn(async move {
+                let Ok(stream) = acceptor.accept(stream).await else {
+                    return;
+                };
                 let io = TokioIo::new(stream);
                 let _ = http1::Builder::new()
                     .serve_connection(
@@ -92,7 +98,7 @@ async fn spawn_ari_mock(cert_id: &str) -> (String, String) {
     (dir_url, ri_base)
 }
 
-fn mint_ee_with_aki() -> (Vec<u8>, String) {
+fn mint_ee_with_aki() -> (Vec<u8>, String, Vec<u8>, Vec<u8>) {
     let mut ca_params = CertificateParams::new(vec!["Test CA".into()]).unwrap();
     ca_params.distinguished_name = DistinguishedName::new();
     ca_params
@@ -110,16 +116,39 @@ fn mint_ee_with_aki() -> (Vec<u8>, String) {
     let ee_cert = ee.signed_by(&ee_key, &ca_cert, &ca_key).unwrap();
     let pem = ee_cert.pem().into_bytes();
     let id = certificate_id_from_pem(&pem).unwrap();
-    (pem, id)
+    (
+        pem,
+        id,
+        ca_cert.pem().into_bytes(),
+        ee_key.serialize_pem().into_bytes(),
+    )
 }
 
 #[tokio::test]
 async fn fetch_ari_from_mock_directory() {
-    let (pem, cert_id) = mint_ee_with_aki();
-    let (dir_url, _ri_base) = spawn_ari_mock(&cert_id).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (pem, cert_id, ca, key) = mint_ee_with_aki();
+    let server = sedat::tls::server_config_from_pem(&pem, &key).unwrap();
+    let (dir_url, _ri_base) = spawn_ari_mock(&cert_id, server).await;
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = temp.path().join("ca.pem");
+    std::fs::write(&bundle, ca).unwrap();
+    let bundle = bundle.to_str().unwrap();
 
-    let base = fetch_renewal_info_base(&dir_url).await.unwrap().unwrap();
+    // Native roots cannot authenticate this freshly generated private CA.
+    assert!(fetch_renewal_info_base(&dir_url).await.is_err());
+    let wrong_host = dir_url.replace("localhost", "127.0.0.1");
+    assert!(fetch_renewal_info_base_with_ca(&wrong_host, Some(bundle))
+        .await
+        .is_err());
+    let plaintext = dir_url.replacen("https://", "http://", 1);
+    assert!(fetch_renewal_info_base_with_ca(&plaintext, Some(bundle))
+        .await
+        .is_err());
+
+    let base = fetch_renewal_info_base_with_ca(&dir_url, Some(bundle))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(base.contains("/ri"), "{base}");
     assert_eq!(
         directory_renewal_info_url(&serde_json::json!({"renewalInfo": base.clone()}).to_string())
@@ -127,7 +156,9 @@ async fn fetch_ari_from_mock_directory() {
         Some(base.as_str())
     );
 
-    let (info, retry) = fetch_ari_for_cert(&base, &cert_id).await.unwrap();
+    let (info, retry) = fetch_ari_for_cert_with_ca(&base, &cert_id, Some(bundle))
+        .await
+        .unwrap();
     assert_eq!(retry, Duration::from_secs(3600));
     assert!(info.explanation_url.is_some());
 

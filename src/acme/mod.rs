@@ -24,7 +24,10 @@ pub use ari::{
     parse_renewal_info_json, parse_retry_after, pick_renewal_instant, schedule_renewal,
     sleep_until, AriInfo, AriWindow, RenewSchedule,
 };
-pub use ari_fetch::{fetch_ari_for_cert, fetch_renewal_info_base};
+pub use ari_fetch::{
+    fetch_ari_for_cert, fetch_ari_for_cert_with_ca, fetch_renewal_info_base,
+    fetch_renewal_info_base_with_ca,
+};
 pub use http_client::acme_http_client;
 
 pub use dns::{
