@@ -119,6 +119,11 @@ sudo chown -R sedat:sedat /var/lib/sedat
 `server.user` / `server.group`. Dateien darin, etwa ein Ban-Share-Secret,
 bleiben unverändert.
 
+TLS startet immer. Ohne `tls.cert_path` und `tls.key_path` verwendet SeDat
+`state_dir/cert.pem` und `state_dir/key.pem`. Fehlen beide, schreibt SeDat
+das mitgelieferte selbstsignierte Zertifikat für `sedat.ppc.at` dorthin.
+Fehlt nur eine der beiden Dateien, bricht der Start mit dem Pfad ab.
+
 In der TOML:
 
 ```toml

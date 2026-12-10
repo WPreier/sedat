@@ -171,12 +171,22 @@ impl DnsProvider for FileDnsProvider {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             if let Some(parent) = self.path.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "cannot create DNS challenge directory {}: {e}",
+                        parent.display()
+                    )
+                })?;
             }
             let fqdn = challenge_fqdn(domain);
             let line = format!("{fqdn}. IN TXT \"{token}\"");
             let mut body = if self.path.exists() {
-                fs::read_to_string(&self.path).map_err(|e| e.to_string())?
+                fs::read_to_string(&self.path).map_err(|e| {
+                    format!(
+                        "cannot read DNS challenge file {}: {e}",
+                        self.path.display()
+                    )
+                })?
             } else {
                 String::new()
             };
@@ -188,7 +198,12 @@ impl DnsProvider for FileDnsProvider {
                 }
                 body.push_str(&line);
                 body.push('\n');
-                fs::write(&self.path, &body).map_err(|e| e.to_string())?;
+                fs::write(&self.path, &body).map_err(|e| {
+                    format!(
+                        "cannot write DNS challenge file {}: {e}",
+                        self.path.display()
+                    )
+                })?;
             }
             info!(file = %self.path.display(), domain, "DNS-01 challenge written (file provider)");
             Ok(())
@@ -205,7 +220,12 @@ impl DnsProvider for FileDnsProvider {
             }
             let fqdn = challenge_fqdn(domain);
             let prefix = format!("{fqdn}. IN TXT ");
-            let body = fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+            let body = fs::read_to_string(&self.path).map_err(|e| {
+                format!(
+                    "cannot read DNS challenge file {}: {e}",
+                    self.path.display()
+                )
+            })?;
             let kept: String = body
                 .lines()
                 .filter(|line| {
@@ -220,7 +240,12 @@ impl DnsProvider for FileDnsProvider {
             if kept.trim().is_empty() {
                 let _ = fs::remove_file(&self.path);
             } else {
-                fs::write(&self.path, kept).map_err(|e| e.to_string())?;
+                fs::write(&self.path, kept).map_err(|e| {
+                    format!(
+                        "cannot write DNS challenge file {}: {e}",
+                        self.path.display()
+                    )
+                })?;
             }
             Ok(())
         })

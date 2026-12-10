@@ -600,14 +600,14 @@ mod tests {
     #[test]
     fn restart_required_detects_listen_and_acme_cold() {
         let a = parse_toml(crate::DEFAULT_CONFIG_TOML).unwrap();
-        let boot = RestartOnlySnapshot::from_boot(&a, false);
+        let boot = RestartOnlySnapshot::from_boot(&a, true);
         assert!(restart_required_keys(&boot, &a).is_empty());
 
         let mut b = a.clone();
         b.server.listen = "127.0.0.1:18080".into();
         b.hardening.seccomp = "required".into();
-        b.acme.enabled = true;
-        let keys = restart_required_keys(&boot, &b);
+        let cold = RestartOnlySnapshot::from_boot(&a, false);
+        let keys = restart_required_keys(&cold, &b);
         assert!(keys.contains(&"server.listen"));
         assert!(keys.contains(&"hardening.seccomp"));
         assert!(keys.contains(&"acme.enable"));
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn restart_required_gauges_fixed_cardinality() {
         let a = parse_toml(crate::DEFAULT_CONFIG_TOML).unwrap();
-        let boot = RestartOnlySnapshot::from_boot(&a, false);
+        let boot = RestartOnlySnapshot::from_boot(&a, true);
         let gauges = restart_required_gauges(&boot, &a);
         assert_eq!(gauges.len(), RESTART_ONLY_KEYS.len());
         assert!(gauges.iter().all(|(_, v)| *v == 0));

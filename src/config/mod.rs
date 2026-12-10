@@ -114,12 +114,20 @@ pub fn load_and_activate(
     user_path: &Path,
     state_dir: Option<&Path>,
 ) -> Result<ActiveConfig, ConfigError> {
-    let text = fs::read_to_string(user_path)?;
+    let text = read_config_file(user_path)?;
     let config = parse_toml(&text)?;
     let active_dir = state_dir
         .map(PathBuf::from)
         .unwrap_or_else(|| config.server.state_dir.clone().into());
-    fs::create_dir_all(&active_dir)?;
+    fs::create_dir_all(&active_dir).map_err(|e| {
+        ConfigError::Io(io::Error::new(
+            e.kind(),
+            format!(
+                "cannot create state directory {}: {e}",
+                active_dir.display()
+            ),
+        ))
+    })?;
     let active_path = active_dir.join(ACTIVE_CONFIG_NAME);
     write_active(&active_path, &text)?;
     Ok(ActiveConfig {
@@ -132,14 +140,14 @@ pub fn load_and_activate(
 /// Load the currently active config from disk (if present).
 pub fn load_active(state_dir: &Path) -> Result<SedatConfig, ConfigError> {
     let path = state_dir.join(ACTIVE_CONFIG_NAME);
-    let text = fs::read_to_string(path)?;
+    let text = read_config_file(&path)?;
     parse_toml(&text)
 }
 
 /// Attempt reload from user path. On failure, previous active config is left untouched.
 pub fn try_reload(user_path: &Path, state_dir: &Path) -> Result<ActiveConfig, ConfigError> {
     // Validate first by parsing into memory; only then overwrite active.
-    let text = fs::read_to_string(user_path)?;
+    let text = read_config_file(user_path)?;
     let config = parse_toml(&text)?;
     if crate::tls::configured_pq_kex().is_some_and(|actual| actual != config.tls.require_pq_kex) {
         return Err(ConfigError::Validation {
@@ -162,20 +170,75 @@ pub fn reset_config(
     state_dir: Option<&Path>,
 ) -> Result<ActiveConfig, ConfigError> {
     if let Some(parent) = user_path.parent() {
-        fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| {
+                ConfigError::Io(io::Error::new(
+                    e.kind(),
+                    format!("cannot create config directory {}: {e}", parent.display()),
+                ))
+            })?;
+        }
     }
-    fs::write(user_path, crate::DEFAULT_CONFIG_TOML)?;
+    fs::write(user_path, crate::DEFAULT_CONFIG_TOML).map_err(|e| {
+        ConfigError::Io(io::Error::new(
+            e.kind(),
+            format!(
+                "cannot write default configuration {}: {e}",
+                user_path.display()
+            ),
+        ))
+    })?;
     load_and_activate(user_path, state_dir)
 }
 
+fn read_config_file(path: &Path) -> Result<String, ConfigError> {
+    fs::read_to_string(path).map_err(|error| {
+        let message = if error.kind() == io::ErrorKind::NotFound {
+            format!(
+                "configuration file does not exist: {}. SeDat did not start.",
+                path.display()
+            )
+        } else {
+            format!("cannot read configuration file {}: {error}", path.display())
+        };
+        ConfigError::Io(io::Error::new(error.kind(), message))
+    })
+}
+
 fn write_active(path: &Path, text: &str) -> Result<(), ConfigError> {
-    fs::write(path, text)?;
+    fs::write(path, text).map_err(|error| {
+        ConfigError::Io(io::Error::new(
+            error.kind(),
+            format!(
+                "cannot write active configuration {}: {error}",
+                path.display()
+            ),
+        ))
+    })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(path)?.permissions();
+        let mut perms = fs::metadata(path)
+            .map_err(|error| {
+                ConfigError::Io(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "cannot read permissions of active configuration {}: {error}",
+                        path.display()
+                    ),
+                ))
+            })?
+            .permissions();
         perms.set_mode(0o600);
-        fs::set_permissions(path, perms)?;
+        fs::set_permissions(path, perms).map_err(|error| {
+            ConfigError::Io(io::Error::new(
+                error.kind(),
+                format!(
+                    "cannot restrict active configuration {} to mode 0600: {error}",
+                    path.display()
+                ),
+            ))
+        })?;
     }
     Ok(())
 }

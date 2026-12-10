@@ -47,7 +47,8 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
     if paths.ca.trim().is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
-        let ca_pem = fs::read(paths.ca.trim())?;
+        let ca_pem =
+            crate::tls::read_pem_file(Path::new(paths.ca.trim()), "upstream mTLS CA bundle")?;
         let cas = certs_from_pem(&ca_pem)?;
         for der in cas {
             roots
@@ -83,11 +84,17 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
 }
 
 fn load_certs(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
-    certs_from_pem(&fs::read(path)?)
+    certs_from_pem(&crate::tls::read_pem_file(
+        path,
+        "upstream mTLS client certificate",
+    )?)
 }
 
 fn load_private_key(path: &Path) -> io::Result<PrivateKeyDer<'static>> {
-    private_key_from_pem(&fs::read(path)?)
+    private_key_from_pem(&crate::tls::read_pem_file(
+        path,
+        "upstream mTLS client private key",
+    )?)
 }
 
 #[cfg(test)]

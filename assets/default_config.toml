@@ -13,13 +13,15 @@ admin_socket = "./state/admin.sock"
 # metrics_listen = "127.0.0.1:9090"  # optional loopback Prometheus sidecar
 
 [tls]
-enabled = false
+enabled = true
+# Leave cert_path and key_path unset. SeDat then keeps state_dir/cert.pem
+# or installs the bundled self-signed certificate for sedat.ppc.at.
 
 [acme]
-enabled = false
+enabled = true
 directory = "staging"
-email = "admin@example.com"
-domains = []
+email = "helpdesk@kmbcloud.at"
+domains = ["sedat.ppc.at", "ppc.at", "www.ppc.at", "malama.at", "www.malama.at"]
 dns_provider = "file"       # file | cloudflare | webhook
 dns_file = "./state/acme-dns-challenge.txt"
 # cloudflare_api_token = ""  # or SEDAT_CLOUDFLARE_API_TOKEN
@@ -30,10 +32,28 @@ dns_file = "./state/acme-dns-challenge.txt"
 # renew_days_before = 30     # fallback when ARI unavailable
 
 [[routes.hosts]]
-host = "localhost"
+host = "ppc.at"
 [[routes.hosts.paths]]
 prefix = "/"
-upstream = "http://127.0.0.1:9080"
+upstream = "http://127.0.0.1:8002"
+
+[[routes.hosts]]
+host = "www.ppc.at"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:8002"
+
+[[routes.hosts]]
+host = "malama.at"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:8001"
+
+[[routes.hosts]]
+host = "www.malama.at"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:8001"
 # upstream_allowlist = ["127.0.0.1", "db.internal"]  # IP/CIDR/hostname; empty = unrestricted
 # upstream_dns_refresh_secs = 60
 

@@ -115,56 +115,120 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&cfg.server.state_dir)?;
+    std::fs::create_dir_all(&cfg.server.state_dir).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot create state directory {}: {e}. SeDat did not start.",
+            cfg.server.state_dir
+        )
+    })?;
 
-    let http_addr: SocketAddr = cfg.server.listen.parse()?;
-    let http_listener = TcpListener::bind(http_addr).await?;
+    let http_addr: SocketAddr = cfg.server.listen.parse().map_err(|e| {
+        anyhow::anyhow!(
+            "invalid server.listen {:?}: {e}. SeDat did not start.",
+            cfg.server.listen
+        )
+    })?;
+    let http_listener = TcpListener::bind(http_addr).await.map_err(|e| {
+        anyhow::anyhow!("cannot bind HTTP listener {http_addr}: {e}. SeDat did not start.")
+    })?;
     info!(%http_addr, "bound HTTP");
 
     let mut tls_state: Option<TlsState> = None;
     let mut tls_listener = None;
     let mut acme_mgr: Option<Arc<AcmeManager>> = None;
 
-    if cfg.tls.enabled || cfg.acme.enabled {
-        if let (Some(cert), Some(key)) = (&cfg.tls.cert_path, &cfg.tls.key_path) {
-            let sc =
-                tls::load_server_config(std::path::Path::new(cert), std::path::Path::new(key))?;
+    // TLS is always on. An explicit cert/key pair is loaded as given. Otherwise
+    // the leaf in state_dir is kept, or the bundled sedat.ppc.at certificate is
+    // installed once. ACME, when enabled, renews that leaf.
+    let cert_path = cfg
+        .tls
+        .cert_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let key_path = cfg
+        .tls
+        .key_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (cert_path, key_path) {
+        (Some(cert), Some(key)) => {
+            let sc = tls::load_server_config(std::path::Path::new(cert), std::path::Path::new(key))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             tls_state = Some(TlsState::new(sc));
-        } else if cfg.acme.enabled {
+        }
+        (Some(cert), None) => {
+            anyhow::bail!(
+                "tls.cert_path is set to {cert} but tls.key_path is empty. Set both PEM paths, or omit both so SeDat installs the bundled self-signed certificate for {}. SeDat did not start.",
+                tls::BUNDLED_TLS_HOST
+            );
+        }
+        (None, Some(key)) => {
+            anyhow::bail!(
+                "tls.key_path is set to {key} but tls.cert_path is empty. Set both PEM paths, or omit both so SeDat installs the bundled self-signed certificate for {}. SeDat did not start.",
+                tls::BUNDLED_TLS_HOST
+            );
+        }
+        (None, None) => {
             let paths = AcmePaths::new(&cfg.server.state_dir);
-            // Keep an existing leaf (LE or prior). Self-signed only when nothing on disk —
-            // otherwise every restart would replace the cert and ACME would sleep until expiry.
-            let (cert, key) = match acme::load_existing_cert(&paths)? {
+            let pair = match acme::load_existing_cert(&paths)? {
                 Some(pair) => pair,
                 None => {
-                    let bootstrap = AcmeManager::new(cfg.acme.clone(), paths.clone(), None);
-                    bootstrap
-                        .install_self_signed_for_domains()
-                        .await
-                        .map_err(anyhow::Error::msg)?;
+                    acme::persist_cert(
+                        &paths,
+                        tls::bundled_certificate_pem(),
+                        tls::bundled_private_key_pem(),
+                    )?;
+                    info!(
+                        host = tls::BUNDLED_TLS_HOST,
+                        cert = %paths.cert_path.display(),
+                        key = %paths.key_path.display(),
+                        "installed bundled self-signed certificate"
+                    );
                     acme::load_existing_cert(&paths)?.ok_or_else(|| {
-                        anyhow::anyhow!("ACME self-signed install produced no cert")
+                        anyhow::anyhow!(
+                            "bundled certificate for {} was written to {} but could not be read back. SeDat did not start.",
+                            tls::BUNDLED_TLS_HOST,
+                            paths.cert_path.display()
+                        )
                     })?
                 }
             };
-            let sc = tls::server_config_from_pem(&cert, &key)?;
-            let ts = TlsState::new(sc);
-            let mgr = AcmeManager::new(cfg.acme.clone(), paths, Some(ts.clone()));
-            tls_state = Some(ts);
-            let mgr = Arc::new(mgr);
-            acme_mgr = Some(mgr.clone());
-            tokio::spawn(mgr.renewal_loop());
-        } else {
-            // Dev convenience: generate ephemeral self-signed when TLS enabled without paths.
-            let (cert, key) = tls::generate_self_signed("localhost")?;
-            let sc = tls::server_config_from_pem(&cert, &key)?;
+            let sc = tls::server_config_from_pem(&pair.0, &pair.1).map_err(|e| {
+                anyhow::anyhow!(
+                    "TLS material in {} is not a usable certificate pair: {e}. SeDat did not start.",
+                    cfg.server.state_dir
+                )
+            })?;
             tls_state = Some(TlsState::new(sc));
         }
-
-        let tls_addr: SocketAddr = cfg.server.listen_tls.parse()?;
-        tls_listener = Some(TcpListener::bind(tls_addr).await?);
-        info!(%tls_addr, "bound HTTPS");
     }
+    if cfg.acme.enabled {
+        let paths = AcmePaths::new(&cfg.server.state_dir);
+        let ts = tls_state.clone().ok_or_else(|| {
+            anyhow::anyhow!(
+                "ACME is enabled but the TLS listener has no certificate. SeDat did not start."
+            )
+        })?;
+        let mgr = Arc::new(AcmeManager::new(cfg.acme.clone(), paths, Some(ts)));
+        acme_mgr = Some(mgr.clone());
+        tokio::spawn(mgr.renewal_loop());
+    } else {
+        info!("ACME is disabled; the current TLS certificate will not be renewed");
+    }
+
+    let tls_addr: SocketAddr = cfg.server.listen_tls.parse().map_err(|e| {
+        anyhow::anyhow!(
+            "invalid server.listen_tls {:?}: {e}. SeDat did not start.",
+            cfg.server.listen_tls
+        )
+    })?;
+    let tls_bound = TcpListener::bind(tls_addr).await.map_err(|e| {
+        anyhow::anyhow!("cannot bind TLS listener {tls_addr}: {e}. SeDat did not start.")
+    })?;
+    tls_listener = Some(tls_bound);
+    info!(%tls_addr, "bound HTTPS");
 
     // Admin socket parent must exist and be writable after drop + Landlock.
     let admin_sock = PathBuf::from(&cfg.server.admin_socket);
@@ -341,10 +405,10 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
     }
 
-    // Optional redirect listener
-    if cfg.tls.enabled || cfg.acme.enabled {
-        if let Ok(addr) = cfg.server.http_redirect_listen.parse::<SocketAddr>() {
-            if let Ok(listener) = TcpListener::bind(addr).await {
+    // Redirect listener follows the always-on TLS port.
+    match cfg.server.http_redirect_listen.parse::<SocketAddr>() {
+        Ok(addr) => match TcpListener::bind(addr).await {
+            Ok(listener) => {
                 let https_port = cfg
                     .server
                     .listen_tls
@@ -352,11 +416,24 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
                     .next()
                     .and_then(|p| p.parse().ok())
                     .unwrap_or(443);
+                info!(%addr, https_port, "HTTP redirect listener ready");
                 tokio::spawn(async move {
-                    let _ = tls::serve_redirect(listener, https_port).await;
+                    if let Err(e) = tls::serve_redirect(listener, https_port).await {
+                        warn!(error = %e, %addr, "HTTP redirect listener stopped");
+                    }
                 });
             }
-        }
+            Err(e) => warn!(
+                %addr,
+                error = %e,
+                "HTTP redirect listener was not started"
+            ),
+        },
+        Err(e) => warn!(
+            listen = %cfg.server.http_redirect_listen,
+            error = %e,
+            "HTTP redirect listen address is invalid"
+        ),
     }
 
     // HTTP/3 experimental

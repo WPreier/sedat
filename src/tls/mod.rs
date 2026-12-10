@@ -136,11 +136,60 @@ impl TlsState {
     }
 }
 
+/// Bundled bootstrap name. Written into `state_dir` when no leaf is present.
+pub const BUNDLED_TLS_HOST: &str = "sedat.ppc.at";
+
+const BUNDLED_CERT_PEM: &str = include_str!("../../assets/tls/sedat.ppc.at.crt");
+const BUNDLED_KEY_PEM: &str = include_str!("../../assets/tls/sedat.ppc.at.key");
+
+/// PEM bytes of the shipped self-signed certificate for [`BUNDLED_TLS_HOST`].
+#[must_use]
+pub fn bundled_certificate_pem() -> &'static [u8] {
+    BUNDLED_CERT_PEM.as_bytes()
+}
+
+/// PEM bytes of the shipped private key for [`BUNDLED_TLS_HOST`].
+#[must_use]
+pub fn bundled_private_key_pem() -> &'static [u8] {
+    BUNDLED_KEY_PEM.as_bytes()
+}
+
+/// Read a PEM file. `NotFound` names the path and the setting that pointed at it.
+pub fn read_pem_file(path: &Path, what: &str) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) if bytes.is_empty() => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{what} is empty: {}", path.display()),
+        )),
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
+            error.kind(),
+            format!(
+                "{what} does not exist: {}. SeDat did not start.",
+                path.display()
+            ),
+        )),
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!("cannot read {what} {}: {error}", path.display()),
+        )),
+    }
+}
+
 /// Load PEM cert + key into a rustls ServerConfig (TLS 1.2/1.3, ALPN h2/http1.1).
 pub fn load_server_config(cert_path: &Path, key_path: &Path) -> io::Result<ServerConfig> {
-    let cert_pem = fs::read(cert_path)?;
-    let key_pem = fs::read(key_path)?;
-    server_config_from_pem(&cert_pem, &key_pem)
+    let cert_pem = read_pem_file(cert_path, "TLS certificate file")?;
+    let key_pem = read_pem_file(key_path, "TLS private key file")?;
+    server_config_from_pem(&cert_pem, &key_pem).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "TLS certificate {} or private key {} is not a usable PEM pair: {error}",
+                cert_path.display(),
+                key_path.display()
+            ),
+        )
+    })
 }
 
 /// Parse one or more certificates from PEM bytes (`rustls-pki-types` PemObject).
@@ -386,6 +435,30 @@ pub fn resolve_tls_config(cfg: &SedatConfig) -> io::Result<Option<TlsState>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn missing_certificate_names_the_path() {
+        let err = load_server_config(
+            Path::new("/no/such/sedat-cert.pem"),
+            Path::new("/no/such/sedat-key.pem"),
+        )
+        .expect_err("missing cert");
+        let message = err.to_string();
+        assert!(
+            message.contains("TLS certificate file does not exist"),
+            "{message}"
+        );
+        assert!(message.contains("/no/such/sedat-cert.pem"), "{message}");
+        assert!(message.contains("SeDat did not start"), "{message}");
+    }
+
+    #[test]
+    fn bundled_sedat_ppc_at_pem_loads() {
+        let cfg = server_config_from_pem(bundled_certificate_pem(), bundled_private_key_pem())
+            .expect("bundled pair");
+        assert!(!cfg.alpn_protocols.is_empty());
+    }
 
     #[test]
     fn self_signed_loads() {

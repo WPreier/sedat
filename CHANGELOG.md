@@ -20,6 +20,26 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.19] – 2026-12-10
+
+### Changed
+
+- The TLS listener always starts. When `tls.cert_path` and `tls.key_path` are
+  omitted and `state_dir` has no leaf yet, SeDat installs the bundled
+  self-signed certificate for `sedat.ppc.at` (`assets/tls/`). An existing
+  leaf is kept. ACME, when enabled, renews that leaf.
+- Default config enables TLS and ACME (staging) and routes `ppc.at` and
+  `www.ppc.at` to `127.0.0.1:8002`, `malama.at` and `www.malama.at` to
+  `127.0.0.1:8001`.
+
+### Fixed
+
+- Missing or unreadable configuration, TLS, ACME CA, upstream mTLS, and DNS
+  challenge files now name the path and the reason. A missing certificate is
+  reported as "TLS certificate file does not exist", not only the operating
+  system text. Bind failures name the address. A certificate without its key,
+  or a key without its certificate, refuses to start instead of being replaced.
+
 ## [0.2.18] – 2026-12-10
 
 ### Fixed

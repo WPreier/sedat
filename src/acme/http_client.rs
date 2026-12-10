@@ -44,7 +44,13 @@ pub(crate) fn acme_https_connector(
             if path.trim().is_empty() {
                 return Err("ACME CA bundle path is empty".into());
             }
-            let pem = std::fs::read(path).map_err(|e| format!("ACME CA bundle: {e}"))?;
+            let pem = std::fs::read(path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    format!("ACME CA bundle does not exist: {path}. SeDat did not start.")
+                } else {
+                    format!("cannot read ACME CA bundle {path}: {e}")
+                }
+            })?;
             let mut roots = rustls::RootCertStore::empty();
             for cert in
                 crate::tls::certs_from_pem(&pem).map_err(|e| format!("ACME CA bundle: {e}"))?

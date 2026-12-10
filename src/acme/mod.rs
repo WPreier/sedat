@@ -161,13 +161,30 @@ impl DnsHttpTransport for FailingTransport {
 
 /// Check whether cert/key already exist on disk.
 pub fn load_existing_cert(paths: &AcmePaths) -> io::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    if paths.cert_path.exists() && paths.key_path.exists() {
-        let cert = fs::read(&paths.cert_path)?;
-        let key = fs::read(&paths.key_path)?;
-        info!(cert = %paths.cert_path.display(), "loaded existing ACME/static cert");
-        Ok(Some((cert, key)))
-    } else {
-        Ok(None)
+    match (paths.cert_path.exists(), paths.key_path.exists()) {
+        (false, false) => Ok(None),
+        (true, false) => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "TLS private key file does not exist: {}. Certificate {} is present, so SeDat will not replace the pair. SeDat did not start.",
+                paths.key_path.display(),
+                paths.cert_path.display()
+            ),
+        )),
+        (false, true) => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "TLS certificate file does not exist: {}. Private key {} is present, so SeDat will not replace the pair. SeDat did not start.",
+                paths.cert_path.display(),
+                paths.key_path.display()
+            ),
+        )),
+        (true, true) => {
+            let cert = crate::tls::read_pem_file(&paths.cert_path, "TLS certificate file")?;
+            let key = crate::tls::read_pem_file(&paths.key_path, "TLS private key file")?;
+            info!(cert = %paths.cert_path.display(), "loaded existing ACME/static cert");
+            Ok(Some((cert, key)))
+        }
     }
 }
 
@@ -176,18 +193,74 @@ pub fn persist_cert(paths: &AcmePaths, cert_pem: &[u8], key_pem: &[u8]) -> io::R
     paths.ensure()?;
     let cert_tmp = paths.cert_path.with_extension("pem.tmp");
     let key_tmp = paths.key_path.with_extension("pem.tmp");
-    fs::write(&cert_tmp, cert_pem)?;
-    fs::write(&key_tmp, key_pem)?;
-    fs::rename(&cert_tmp, &paths.cert_path)?;
-    fs::rename(&key_tmp, &paths.key_path)?;
+    fs::write(&cert_tmp, cert_pem).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("cannot write TLS certificate {}: {e}", cert_tmp.display()),
+        )
+    })?;
+    fs::write(&key_tmp, key_pem).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("cannot write TLS private key {}: {e}", key_tmp.display()),
+        )
+    })?;
+    fs::rename(&cert_tmp, &paths.cert_path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "cannot install TLS certificate {}: {e}",
+                paths.cert_path.display()
+            ),
+        )
+    })?;
+    fs::rename(&key_tmp, &paths.key_path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "cannot install TLS private key {}: {e}",
+                paths.key_path.display()
+            ),
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&paths.key_path)?.permissions();
+        perms.set_mode(0o600);
+        fs::set_permissions(&paths.key_path, perms).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "cannot restrict TLS private key {} to mode 0600: {e}",
+                    paths.key_path.display()
+                ),
+            )
+        })?;
+    }
     Ok(())
 }
 
 /// Write challenge token for file-based DNS providers / operators.
 pub fn write_dns_challenge_file(path: &Path, domain: &str, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "cannot create DNS challenge directory {}: {e}",
+                        parent.display()
+                    ),
+                )
+            })?;
+        }
     }
     let body = format!("_acme-challenge.{domain}. IN TXT \"{content}\"\n");
-    fs::write(path, body)
+    fs::write(path, body).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("cannot write DNS challenge file {}: {e}", path.display()),
+        )
+    })
 }
