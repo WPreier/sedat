@@ -133,8 +133,6 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
     })?;
     info!(%http_addr, "bound HTTP");
 
-    let mut tls_state: Option<TlsState> = None;
-    let mut tls_listener = None;
     let mut acme_mgr: Option<Arc<AcmeManager>> = None;
 
     // TLS is always on. An explicit cert/key pair is loaded as given. Otherwise
@@ -152,11 +150,11 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    match (cert_path, key_path) {
+    let tls_state = Some(match (cert_path, key_path) {
         (Some(cert), Some(key)) => {
             let sc = tls::load_server_config(std::path::Path::new(cert), std::path::Path::new(key))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            tls_state = Some(TlsState::new(sc));
+            TlsState::new(sc)
         }
         (Some(cert), None) => {
             anyhow::bail!(
@@ -201,16 +199,12 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
                     cfg.server.state_dir
                 )
             })?;
-            tls_state = Some(TlsState::new(sc));
+            TlsState::new(sc)
         }
-    }
+    });
     if cfg.acme.enabled {
         let paths = AcmePaths::new(&cfg.server.state_dir);
-        let ts = tls_state.clone().ok_or_else(|| {
-            anyhow::anyhow!(
-                "ACME is enabled but the TLS listener has no certificate. SeDat did not start."
-            )
-        })?;
+        let ts = tls_state.clone().expect("TLS state is installed above");
         let mgr = Arc::new(AcmeManager::new(cfg.acme.clone(), paths, Some(ts)));
         acme_mgr = Some(mgr.clone());
         tokio::spawn(mgr.renewal_loop());
@@ -227,7 +221,7 @@ async fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
     let tls_bound = TcpListener::bind(tls_addr).await.map_err(|e| {
         anyhow::anyhow!("cannot bind TLS listener {tls_addr}: {e}. SeDat did not start.")
     })?;
-    tls_listener = Some(tls_bound);
+    let tls_listener = Some(tls_bound);
     info!(%tls_addr, "bound HTTPS");
 
     // Admin socket parent must exist and be writable after drop + Landlock.

@@ -13,7 +13,6 @@
 // limitations under the License.
 //! Optional TLS / mTLS client config for HTTPS upstreams.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -103,6 +102,7 @@ mod tests {
     use rcgen::{
         BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
     };
+    use std::fs;
     use tempfile::tempdir;
 
     fn write_pem_pair(dir: &Path, name: &str, cert_pem: &str, key_pem: &str) -> (String, String) {
