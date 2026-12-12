@@ -107,7 +107,7 @@ fn h2_cfg(listen_hint: &str, upstream: &str) -> (SedatConfig, TlsState) {
             l.max_headers = 32;
             l.request_timeout_secs = 2;
             // Disable IP ban here so the post-attack health check from 127.0.0.1 succeeds.
-            l.ban_threshold = 0;
+            l.ban_duration_secs = 0;
             l
         },
         embedded_docs: Default::default(),
