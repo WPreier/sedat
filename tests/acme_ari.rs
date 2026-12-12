@@ -127,7 +127,9 @@ fn mint_ee_with_aki() -> (Vec<u8>, String, Vec<u8>, Vec<u8>) {
 #[tokio::test]
 async fn fetch_ari_from_mock_directory() {
     let (pem, cert_id, ca, key) = mint_ee_with_aki();
-    let server = sedat::tls::server_config_from_pem(&pem, &key).unwrap();
+    let mut server = sedat::tls::server_config_from_pem(&pem, &key).unwrap();
+    // Mock listener below speaks HTTP/1.1 only (`http1::Builder`).
+    server.alpn_protocols = vec![b"http/1.1".to_vec()];
     let (dir_url, _ri_base) = spawn_ari_mock(&cert_id, server).await;
     let temp = tempfile::tempdir().unwrap();
     let bundle = temp.path().join("ca.pem");
