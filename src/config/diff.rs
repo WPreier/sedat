@@ -606,6 +606,7 @@ mod tests {
         let mut b = a.clone();
         b.server.listen = "127.0.0.1:18080".into();
         b.hardening.seccomp = "required".into();
+        b.acme.enabled = true;
         let cold = RestartOnlySnapshot::from_boot(&a, false);
         let keys = restart_required_keys(&cold, &b);
         assert!(keys.contains(&"server.listen"));

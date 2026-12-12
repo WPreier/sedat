@@ -291,11 +291,12 @@ fn is_loopback_host_header(raw: &str) -> bool {
             }
             None => return false,
         }
-    } else if let Some((h, p)) = trimmed.rsplit_once(':') {
+    } else if trimmed.bytes().filter(|&b| b == b':').count() == 1 {
+        let (h, p) = trimmed.split_once(':').unwrap();
         if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
             h
         } else {
-            trimmed
+            return false;
         }
     } else {
         trimmed
