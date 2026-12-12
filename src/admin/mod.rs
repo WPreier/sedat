@@ -455,8 +455,7 @@ async fn handle_client(conn: tokio::net::UnixStream, state: AdminState) -> std::
         buf.clear();
         let read_res = tokio::time::timeout(
             ADMIN_LINE_TIMEOUT,
-            reader
-                .by_ref()
+            (&mut reader)
                 .take((MAX_ADMIN_LINE_BYTES + 1) as u64)
                 .read_until(b'\n', &mut buf),
         )
