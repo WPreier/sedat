@@ -20,29 +20,33 @@ use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tracing::{debug, warn};
 
 use crate::config::SedatConfig;
 
+use super::forward::connect_pinned_upstream;
 use super::router::RouteMatch;
+use super::upstream_pin::DnsCache;
 
 /// Default methods eligible for automatic retry when `retry_methods` is empty.
 pub const DEFAULT_RETRY_METHODS: &[&str] = &["GET", "HEAD"];
+
+/// Half-open cooldown (ms) before retrying a passively-down backend when active probes are off.
+const PASSIVE_RECOVERY_COOLDOWN_MS: u64 = 30_000;
 
 /// Live health + RR counters for upstream pool members.
 #[derive(Debug, Default)]
 pub struct UpstreamHealth {
     /// `upstream URL` → member state.
     members: DashMap<String, MemberState>,
-    /// `host\\0prefix` → round-robin cursor.
+    /// `host\0prefix` → round-robin cursor.
     rr: DashMap<String, AtomicUsize>,
 }
 
 #[derive(Debug)]
 struct MemberState {
     up: AtomicBool,
-    /// Last probe unix-ish stamp for admin display (secs since start via Instant).
+    /// Last probe unix-ish stamp for admin display (ms since start via Instant).
     last_ok: AtomicU64,
     last_fail: AtomicU64,
     /// Process-relative monotonic millis of last status change (best-effort).
@@ -80,6 +84,21 @@ impl UpstreamHealth {
             .get(upstream)
             .map(|m| m.up.load(Ordering::Relaxed))
             .unwrap_or(true)
+    }
+
+    /// Whether a down member's passive cooldown has elapsed (half-open probe candidate).
+    fn passive_cooldown_elapsed(&self, upstream: &str) -> bool {
+        let Some(m) = self.members.get(upstream) else {
+            return false;
+        };
+        if m.up.load(Ordering::Relaxed) {
+            return true;
+        }
+        let last_fail = m.last_fail.load(Ordering::Relaxed);
+        if last_fail == 0 {
+            return false;
+        }
+        instant_ms().saturating_sub(last_fail) >= PASSIVE_RECOVERY_COOLDOWN_MS
     }
 
     /// Snapshot for metrics / admin (`upstream`, `up` as 0/1).
@@ -183,7 +202,8 @@ impl UpstreamHealth {
 fn instant_ms() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(Instant::now);
-    start.elapsed().as_millis() as u64
+    // Offset by 1 so `0` unambiguously means "never recorded".
+    (start.elapsed().as_millis() as u64).saturating_add(1)
 }
 
 /// Effective pool member URLs for a route (`upstreams` or single `upstream`).
@@ -217,9 +237,10 @@ pub fn ordered_attempts(route: &RouteMatch, health: &UpstreamHealth) -> Result<V
         return Err(());
     }
     let health_on = health_gating(route);
+    let passive_only = route.upstream_health_passive && route.upstream_health_interval_secs == 0;
     let healthy: Vec<String> = members
         .iter()
-        .filter(|m| health.is_up(m))
+        .filter(|m| health.is_up(m) || (passive_only && health.passive_cooldown_elapsed(m)))
         .cloned()
         .collect();
     if health_on && healthy.is_empty() {
@@ -263,11 +284,12 @@ fn rotate(pool: &[String], start: usize) -> Vec<String> {
 }
 
 fn fastrand_index(len: usize) -> usize {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    Instant::now().hash(&mut h);
-    (h.finish() as usize) % len.max(1)
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_ok() {
+        (u64::from_ne_bytes(bytes) as usize) % len.max(1)
+    } else {
+        (instant_ms() as usize) % len.max(1)
+    }
 }
 
 /// Whether this HTTP method may be retried for the route.
@@ -296,6 +318,7 @@ pub async fn run_health_loop(
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last: HashMap<String, Instant> = HashMap::new();
+    let dns_cache = DnsCache::new();
     loop {
         tick.tick().await;
         let cfg = config.load_full();
@@ -327,9 +350,15 @@ pub async fn run_health_loop(
                     let method = path.upstream_health_method.clone();
                     let hpath = path.upstream_health_path.clone();
                     let timeout = Duration::from_secs(path.upstream_health_timeout_secs.max(1));
+                    let allowlist = path.upstream_allowlist.clone();
+                    let refresh = Duration::from_secs(path.upstream_dns_refresh_secs);
                     let health = health.clone();
+                    let dns_cache = dns_cache.clone();
                     tokio::spawn(async move {
-                        let ok = probe_upstream(&m, &method, &hpath, timeout).await;
+                        let ok = probe_upstream(
+                            &m, &method, &hpath, timeout, &allowlist, &dns_cache, refresh,
+                        )
+                        .await;
                         health.mark(&m, ok);
                     });
                 }
@@ -338,7 +367,15 @@ pub async fn run_health_loop(
     }
 }
 
-async fn probe_upstream(url: &str, method: &str, path: &str, timeout: Duration) -> bool {
+async fn probe_upstream(
+    url: &str,
+    method: &str,
+    path: &str,
+    timeout: Duration,
+    allowlist: &[String],
+    dns_cache: &DnsCache,
+    refresh: Duration,
+) -> bool {
     let Ok(uri) = url.parse::<http::Uri>() else {
         return false;
     };
@@ -352,13 +389,15 @@ async fn probe_upstream(url: &str, method: &str, path: &str, timeout: Duration) 
     let m = method.trim().to_ascii_lowercase();
 
     let fut = async {
-        if m == "tcp" || m.is_empty() {
-            TcpStream::connect((host.as_str(), port))
-                .await
-                .map(|_| true)
-        } else {
-            probe_http(&host, port, use_tls, &m, path).await
+        let stream = connect_pinned_upstream(&host, port, allowlist, dns_cache, refresh)
+            .await
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        if m == "tcp" || m.is_empty() || use_tls {
+            // HTTPS health checks default to TCP connect check to avoid duplicating TLS config;
+            // pinned allowlist is already enforced above.
+            return Ok(true);
         }
+        probe_http_on_stream(stream, &host, &m, path).await
     };
     match tokio::time::timeout(timeout, fut).await {
         Ok(Ok(v)) => v,
@@ -366,23 +405,15 @@ async fn probe_upstream(url: &str, method: &str, path: &str, timeout: Duration) 
     }
 }
 
-async fn probe_http(
+async fn probe_http_on_stream(
+    mut stream: tokio::net::TcpStream,
     host: &str,
-    port: u16,
-    use_tls: bool,
     method: &str,
     path: &str,
 ) -> std::io::Result<bool> {
-    let mut stream = TcpStream::connect((host, port)).await?;
     let path = if path.is_empty() { "/" } else { path };
     let verb = if method == "get" { "GET" } else { "HEAD" };
     let req = format!("{verb} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
-    if use_tls {
-        // Health over HTTPS without full rustls setup: TCP-only fallback for https.
-        // Prefer `upstream_health_method = "tcp"` for TLS backends.
-        let _ = stream;
-        return Ok(TcpStream::connect((host, port)).await.is_ok());
-    }
     stream.write_all(req.as_bytes()).await?;
     let mut buf = [0u8; 64];
     let n = stream.read(&mut buf).await?;
@@ -390,8 +421,24 @@ async fn probe_http(
         return Ok(false);
     }
     let text = String::from_utf8_lossy(&buf[..n]);
-    // Any HTTP response line counts as up (including 5xx — member is reachable).
-    Ok(text.starts_with("HTTP/"))
+    let Some(first_line) = text.lines().next() else {
+        return Ok(false);
+    };
+    let mut parts = first_line.split_whitespace();
+    let Some(proto) = parts.next() else {
+        return Ok(false);
+    };
+    if !proto.starts_with("HTTP/") {
+        return Ok(false);
+    }
+    let Some(code_str) = parts.next() else {
+        return Ok(false);
+    };
+    let Ok(code) = code_str.parse::<u16>() else {
+        return Ok(false);
+    };
+    // 2xx/3xx = healthy; 4xx/5xx = unhealthy.
+    Ok((200..400).contains(&code))
 }
 
 /// Collect unique upstream URLs from live config (for admin listing).

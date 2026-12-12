@@ -22,7 +22,7 @@
 //! - Unban: tombstone (`until_ms = 0`); last write clears the local ban on pull
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,12 @@ pub const BAN_SHARE_SECRET_ENV: &str = "SEDAT_BAN_SHARE_SECRET";
 
 /// On-disk document version.
 const DOC_VERSION: u32 = 1;
+
+/// Retain unban tombstones for 24h so replicas see them before pruning.
+const TOMBSTONE_RETENTION_MS: u64 = 86_400_000;
+
+/// Per-process sequence counter for unique atomic temp filenames.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BanShareDoc {
@@ -67,7 +73,7 @@ pub struct BanShareStore {
     secret: Vec<u8>,
     poll_secs: u64,
     last_pull_ms: AtomicU64,
-    /// Serialize read-modify-write.
+    /// Serialize read-modify-write within this process.
     write_lock: Mutex<()>,
 }
 
@@ -78,6 +84,42 @@ pub struct SharedBanView {
     pub ip: IpAddr,
     /// Absolute expiry, or `None` if tombstone (unban).
     pub until: Option<SystemTime>,
+}
+
+#[cfg(unix)]
+struct CrossProcessLock {
+    _file: File,
+}
+
+#[cfg(unix)]
+impl CrossProcessLock {
+    fn acquire(lock_path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(lock_path)?;
+        // SAFETY: fd is a valid open descriptor owned by `file`.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { _file: file })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for CrossProcessLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: fd is still open until `_file` drops after this method.
+        unsafe {
+            let _ = libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
 }
 
 impl BanShareStore {
@@ -150,7 +192,7 @@ impl BanShareStore {
             if until_ms >= ent.until_ms {
                 ent.until_ms = until_ms;
             }
-            ent.updated_ms = now;
+            ent.updated_ms = now.max(ent.updated_ms);
         })
     }
 
@@ -159,11 +201,13 @@ impl BanShareStore {
         let ip = crate::config::canonical_ip(ip);
         let now = unix_now_ms();
         self.with_doc(|doc| {
+            let key = ip.to_string();
+            let prev_updated = doc.bans.get(&key).map(|r| r.updated_ms).unwrap_or(0);
             doc.bans.insert(
-                ip.to_string(),
+                key,
                 BanShareRec {
                     until_ms: 0,
-                    updated_ms: now,
+                    updated_ms: now.max(prev_updated),
                 },
             );
         })
@@ -198,8 +242,18 @@ impl BanShareStore {
         Ok(out)
     }
 
+    #[cfg(unix)]
+    fn lock_path(&self) -> PathBuf {
+        let mut s = self.path.as_os_str().to_os_string();
+        s.push(".lock");
+        PathBuf::from(s)
+    }
+
     fn with_doc(&self, f: impl FnOnce(&mut BanShareDoc)) -> std::io::Result<()> {
         let _guard = self.write_lock.lock();
+        #[cfg(unix)]
+        let _flock = CrossProcessLock::acquire(&self.lock_path())?;
+
         let mut doc = match self.load_doc() {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BanShareDoc {
@@ -214,6 +268,14 @@ impl BanShareStore {
             }
         };
         f(&mut doc);
+        let now = unix_now_ms();
+        doc.bans.retain(|_, rec| {
+            if rec.until_ms == 0 {
+                now.saturating_sub(rec.updated_ms) <= TOMBSTONE_RETENTION_MS
+            } else {
+                rec.until_ms > now
+            }
+        });
         self.store_doc(&doc)
     }
 
@@ -248,16 +310,42 @@ impl BanShareStore {
         out.mac = mac_hex(&self.secret, &canonical_payload(&out));
         let json = serde_json::to_vec_pretty(&out)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let tmp = self.path.with_extension("json.tmp");
-        {
-            let mut f = File::create(&tmp)?;
+        let tmp = unique_tmp_path(&self.path);
+        let write_res = (|| -> std::io::Result<()> {
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = opts.open(&tmp)?;
             f.write_all(&json)?;
             f.write_all(b"\n")?;
             f.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
-        fs::rename(&tmp, &self.path)?;
+        if let Err(e) = fs::rename(&tmp, &self.path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         Ok(())
     }
+}
+
+fn unique_tmp_path(base: &Path) -> PathBuf {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut name = base
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| "bans.json".into());
+    name.push(format!(".{pid}.{seq}.tmp"));
+    base.with_file_name(name)
 }
 
 fn resolve_share_secret(limits: &LimitsConfig) -> Result<String, String> {
@@ -427,6 +515,30 @@ mod tests {
         let views = store.pull().unwrap();
         let v = views.iter().find(|v| v.ip == ip).unwrap();
         assert!(v.until.is_none());
+    }
+
+    #[test]
+    fn expired_bans_are_pruned_on_write() {
+        std::env::remove_var(BAN_SHARE_SECRET_ENV);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared_bans.json");
+        let store = BanShareStore::try_from_limits(&limits_for(&path, "prune-test-secret-32bytes"))
+            .unwrap()
+            .unwrap();
+
+        let old_ip: IpAddr = "203.0.113.10".parse().unwrap();
+        let live_ip: IpAddr = "203.0.113.11".parse().unwrap();
+        let past = SystemTime::now()
+            .checked_sub(Duration::from_secs(10))
+            .unwrap();
+        store.publish_ban(old_ip, past).unwrap();
+        store
+            .publish_ban(live_ip, SystemTime::now() + Duration::from_secs(60))
+            .unwrap();
+
+        let views = store.pull().unwrap();
+        assert!(views.iter().all(|v| v.ip != old_ip));
+        assert!(views.iter().any(|v| v.ip == live_ip));
     }
 
     #[test]

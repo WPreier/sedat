@@ -13,9 +13,10 @@
 // limitations under the License.
 //! Upstream forwarding with optional PROXY header, IP pin, and HTTPS/mTLS.
 //!
-//! Request bodies are written with HTTP/1.1 chunked transfer (no full-buffer).
-//! Response bodies are streamed via a channel under `max_body_bytes` (fail-closed),
-//! including decoded upstream `Transfer-Encoding: chunked` payloads.
+//! Request bodies are streamed with HTTP/1.1 chunked transfer (or omitted for
+//! bodyless safe methods). Response bodies are streamed via a channel under
+//! `max_body_bytes` (fail-closed), including decoded upstream
+//! `Transfer-Encoding: chunked` payloads.
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -25,7 +26,7 @@ use std::time::Duration;
 use bytes::{Bytes, BytesMut};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame};
-use hyper::{Request, Response, Uri};
+use hyper::{Method, Request, Response, Uri};
 use rustls::pki_types::ServerName;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -41,6 +42,11 @@ use super::upstream_mtls::{build_upstream_client_config, UpstreamTlsPaths};
 use super::upstream_pin::{
     expand_allowlist, filter_pinned_addrs_expanded, ip_allowed_by_pin, DnsCache, ExpandedPin,
 };
+
+/// Maximum length of a single chunk-size or trailer line from an upstream.
+const MAX_CHUNK_LINE_BYTES: usize = 8 * 1024;
+/// Maximum number of interim 1xx responses skipped before a final response.
+const MAX_INTERIM_RESPONSES: usize = 8;
 
 /// Boxed body error used across proxy responses.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -107,6 +113,46 @@ impl Body for UpstreamChanBody {
 
 fn box_upstream_body(body: UpstreamChanBody) -> ForwardBody {
     body.map_err(|e| -> BoxError { Box::new(e) }).boxed()
+}
+
+fn is_standard_hop_by_hop(name: &str) -> bool {
+    name.eq_ignore_ascii_case("connection")
+        || name.eq_ignore_ascii_case("keep-alive")
+        || name.eq_ignore_ascii_case("proxy-authenticate")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("proxy-connection")
+        || name.eq_ignore_ascii_case("te")
+        || name.eq_ignore_ascii_case("trailer")
+        || name.eq_ignore_ascii_case("transfer-encoding")
+        || name.eq_ignore_ascii_case("upgrade")
+}
+
+fn connection_nominated_headers(headers: &http::HeaderMap) -> Vec<String> {
+    let mut nominated = Vec::new();
+    for val in headers.get_all(http::header::CONNECTION) {
+        if let Ok(s) = val.to_str() {
+            for token in s.split(',') {
+                let t = token.trim();
+                if !t.is_empty() {
+                    nominated.push(t.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    nominated
+}
+
+fn is_bodyless_request<B: Body>(parts: &http::request::Parts, body: &B) -> bool {
+    let method_bodyless = matches!(
+        parts.method,
+        Method::GET | Method::HEAD | Method::DELETE | Method::OPTIONS | Method::TRACE
+    );
+    if !method_bodyless {
+        return false;
+    }
+    let has_framing = parts.headers.contains_key(http::header::CONTENT_LENGTH)
+        || parts.headers.contains_key(http::header::TRANSFER_ENCODING);
+    !has_framing && (body.is_end_stream() || body.size_hint().exact() == Some(0))
 }
 
 /// Forward `req` to the matched upstream (pool + optional idempotent retry).
@@ -450,18 +496,22 @@ where
     B: Body,
     B::Error: std::error::Error,
 {
+    let bodyless = is_bodyless_request(parts, &body);
+    let nominated = connection_nominated_headers(&parts.headers);
+
     let method = parts.method.as_str();
     let mut out = format!("{method} {forward_path} HTTP/1.1\r\n");
     out.push_str(&format!("Host: {authority}\r\n"));
     out.push_str("Connection: close\r\n");
-    out.push_str("Transfer-Encoding: chunked\r\n");
+    if !bodyless {
+        out.push_str("Transfer-Encoding: chunked\r\n");
+    }
     for (name, value) in parts.headers.iter() {
         let n = name.as_str();
         if n.eq_ignore_ascii_case("host")
-            || n.eq_ignore_ascii_case("connection")
-            || n.eq_ignore_ascii_case("transfer-encoding")
             || n.eq_ignore_ascii_case("content-length")
-            || n.eq_ignore_ascii_case("proxy-connection")
+            || is_standard_hop_by_hop(n)
+            || nominated.iter().any(|h| n.eq_ignore_ascii_case(h))
         {
             continue;
         }
@@ -487,6 +537,10 @@ where
     out.push_str("\r\n");
     stream.write_all(out.as_bytes()).await?;
 
+    if bodyless {
+        return Ok(());
+    }
+
     let mut seen = 0usize;
     let mut body = std::pin::pin!(body);
     while let Some(frame) = body.as_mut().frame().await {
@@ -510,32 +564,6 @@ where
     }
     stream.write_all(b"0\r\n\r\n").await?;
     Ok(())
-}
-
-/// Read until `\r\n\r\n`; returns (header_bytes_without_terminator, leftover_body).
-async fn read_response_head<S: AsyncRead + Unpin>(
-    stream: &mut S,
-    max_header_bytes: usize,
-) -> Result<(Vec<u8>, Bytes), ProxyError> {
-    let mut buf = BytesMut::with_capacity(512);
-    let mut tmp = [0u8; 512];
-    loop {
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            return Err(ProxyError::Hyper("incomplete upstream response".into()));
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if buf.len() > max_header_bytes {
-            return Err(ProxyError::Hyper(
-                "upstream response headers too large".into(),
-            ));
-        }
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let header = buf[..pos].to_vec();
-            let leftover = buf.split_off(pos + 4).freeze();
-            return Ok((header, leftover));
-        }
-    }
 }
 
 /// How to read the upstream response body after headers.
@@ -563,36 +591,50 @@ fn parse_status_and_headers(
         .parse()
         .map_err(|e| ProxyError::Hyper(format!("{e}")))?;
 
-    let mut headers = http::HeaderMap::new();
-    let mut content_length: Option<usize> = None;
-    let mut chunked = false;
+    let mut raw_pairs: Vec<(&str, &str)> = Vec::new();
+    let mut nominated: Vec<String> = Vec::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim();
             let v = v.trim();
             if k.eq_ignore_ascii_case("connection") {
-                continue;
-            }
-            if k.eq_ignore_ascii_case("transfer-encoding") {
-                // RFC 9112: TE takes precedence over Content-Length.
-                if v.to_ascii_lowercase()
-                    .split(',')
-                    .any(|t| t.trim() == "chunked")
-                {
-                    chunked = true;
+                for tok in v.split(',') {
+                    let t = tok.trim();
+                    if !t.is_empty() {
+                        nominated.push(t.to_ascii_lowercase());
+                    }
                 }
-                continue;
             }
-            if k.eq_ignore_ascii_case("content-length") {
-                content_length = v.parse().ok();
-                continue; // decide after TE; only forward when not chunked
+            raw_pairs.push((k, v));
+        }
+    }
+
+    let mut headers = http::HeaderMap::new();
+    let mut content_length: Option<usize> = None;
+    let mut chunked = false;
+    for (k, v) in raw_pairs {
+        if k.eq_ignore_ascii_case("transfer-encoding") {
+            // RFC 9112: TE takes precedence over Content-Length.
+            if v.to_ascii_lowercase()
+                .split(',')
+                .any(|t| t.trim() == "chunked")
+            {
+                chunked = true;
             }
-            if let (Ok(name), Ok(value)) = (
-                http::HeaderName::from_bytes(k.as_bytes()),
-                http::HeaderValue::from_str(v),
-            ) {
-                headers.append(name, value);
-            }
+            continue;
+        }
+        if is_standard_hop_by_hop(k) || nominated.iter().any(|h| k.eq_ignore_ascii_case(h)) {
+            continue;
+        }
+        if k.eq_ignore_ascii_case("content-length") {
+            content_length = v.parse().ok();
+            continue; // decide after TE; only forward when not chunked
+        }
+        if let (Ok(name), Ok(value)) = (
+            http::HeaderName::from_bytes(k.as_bytes()),
+            http::HeaderValue::from_str(v),
+        ) {
+            headers.append(name, value);
         }
     }
 
@@ -628,7 +670,7 @@ fn parse_chunk_size_line(line: &[u8]) -> Result<usize, std::io::Error> {
     })
 }
 
-/// Buffered reader over leftover + TCP for response body framing.
+/// Buffered reader over leftover + TCP for response header & body framing.
 struct BodyBuf<S> {
     stream: S,
     buf: BytesMut,
@@ -652,12 +694,50 @@ impl<S: AsyncRead + Unpin> BodyBuf<S> {
         Ok(n)
     }
 
+    async fn read_header_head(&mut self, max_header_bytes: usize) -> Result<Vec<u8>, ProxyError> {
+        loop {
+            if let Some(pos) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                if pos > max_header_bytes {
+                    return Err(ProxyError::Hyper(
+                        "upstream response headers too large".into(),
+                    ));
+                }
+                let header = self.buf.split_to(pos).to_vec();
+                let _ = self.buf.split_to(4);
+                return Ok(header);
+            }
+            if self.buf.len() > max_header_bytes {
+                return Err(ProxyError::Hyper(
+                    "upstream response headers too large".into(),
+                ));
+            }
+            let mut tmp = [0u8; 512];
+            let n = self.stream.read(&mut tmp).await?;
+            if n == 0 {
+                return Err(ProxyError::Hyper("incomplete upstream response".into()));
+            }
+            self.buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
     async fn read_until_crlf(&mut self) -> std::io::Result<Bytes> {
         loop {
             if let Some(pos) = self.buf.windows(2).position(|w| w == b"\r\n") {
+                if pos > MAX_CHUNK_LINE_BYTES {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "chunk line exceeds maximum length",
+                    ));
+                }
                 let line = self.buf.split_to(pos).freeze();
                 let _ = self.buf.split_to(2);
                 return Ok(line);
+            }
+            if self.buf.len() > MAX_CHUNK_LINE_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "chunk line exceeds maximum length",
+                ));
             }
             if self.fill().await? == 0 {
                 return Err(std::io::Error::new(
@@ -709,27 +789,25 @@ where
 }
 
 async fn pump_response_body<S: AsyncRead + Unpin + Send + 'static>(
-    stream: S,
-    leftover: Bytes,
+    mut br: BodyBuf<S>,
     mode: UpstreamBodyMode,
     max_body: usize,
     idle: Duration,
-    tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
+    tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) {
-    let mut br = BodyBuf::new(stream, leftover);
     match mode {
         UpstreamBodyMode::Chunked => {
-            if let Err(e) = pump_chunked_body(&mut br, max_body, idle, &tx).await {
+            if let Err(e) = pump_chunked_body(&mut br, max_body, idle, tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
         UpstreamBodyMode::ContentLength(cl) => {
-            if let Err(e) = pump_content_length_body(&mut br, cl, max_body, idle, &tx).await {
+            if let Err(e) = pump_content_length_body(&mut br, cl, max_body, idle, tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
         UpstreamBodyMode::UntilEof => {
-            if let Err(e) = pump_until_eof_body(&mut br, max_body, idle, &tx).await {
+            if let Err(e) = pump_until_eof_body(&mut br, max_body, idle, tx).await {
                 let _ = tx.send(Err(e)).await;
             }
         }
@@ -762,17 +840,27 @@ async fn pump_chunked_body<S: AsyncRead + Unpin>(
                 "response body exceeds limit",
             ));
         }
-        let data = idle_read(idle, br.read_exact(size)).await?;
+        let mut remaining = size;
+        while remaining > 0 {
+            let want = remaining.min(16 * 1024);
+            let Some(piece) = idle_read(idle, br.read_some(want)).await? else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "eof in chunk data",
+                ));
+            };
+            remaining -= piece.len();
+            seen += piece.len();
+            if !piece.is_empty() && tx.send(Ok(piece)).await.is_err() {
+                return Ok(());
+            }
+        }
         let crlf = idle_read(idle, br.read_exact(2)).await?;
         if crlf.as_ref() != b"\r\n" {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "missing CRLF after chunk data",
             ));
-        }
-        seen += size;
-        if !data.is_empty() && tx.send(Ok(data)).await.is_err() {
-            return Ok(());
         }
     }
 }
@@ -862,18 +950,38 @@ where
     )
     .await?;
 
-    // Cap header block similarly to request header limits (16 KiB default).
-    let (header_bytes, leftover) =
-        match tokio::time::timeout(response_timeout, read_response_head(&mut stream, 16_384)).await
-        {
-            Ok(r) => r?,
-            Err(_) => return Err(ProxyError::Timeout),
-        };
-    let (code, headers, mode) = parse_status_and_headers(&header_bytes)?;
+    let mut br = BodyBuf::new(stream, Bytes::new());
+    let (code, headers, mut mode) = {
+        let mut interim_count = 0usize;
+        loop {
+            // Cap header block similarly to request header limits (16 KiB default).
+            let header_bytes =
+                match tokio::time::timeout(response_timeout, br.read_header_head(16_384)).await {
+                    Ok(r) => r?,
+                    Err(_) => return Err(ProxyError::Timeout),
+                };
+            let parsed = parse_status_and_headers(&header_bytes)?;
+            if (100..200).contains(&parsed.0) && parsed.0 != 101 {
+                interim_count += 1;
+                if interim_count > MAX_INTERIM_RESPONSES {
+                    return Err(ProxyError::Hyper(
+                        "too many interim 1xx upstream responses".into(),
+                    ));
+                }
+                continue;
+            }
+            break parsed;
+        }
+    };
 
     // Retryable transport-class gateway statuses before any body reaches the client.
     if abandon_gateway && matches!(code, 502..=504) {
         return Err(ProxyError::UpstreamGateway(code));
+    }
+
+    // RFC 9110: responses to HEAD, 204, 304, and 1xx have no message body.
+    if parts.method == Method::HEAD || code == 204 || code == 304 || (100..200).contains(&code) {
+        mode = UpstreamBodyMode::ContentLength(0);
     }
 
     if let UpstreamBodyMode::ContentLength(cl) = mode {
@@ -883,14 +991,28 @@ where
     }
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(8);
-    tokio::spawn(async move {
-        // Overall response_timeout still caps the whole pump; idle caps gaps.
-        let _ = tokio::time::timeout(
-            response_timeout,
-            pump_response_body(stream, leftover, mode, max_response_body, response_idle, tx),
-        )
-        .await;
-    });
+    if !matches!(mode, UpstreamBodyMode::ContentLength(0)) {
+        tokio::spawn(async move {
+            // Overall response_timeout still caps the whole pump; idle caps gaps.
+            // On timeout, explicitly push an error so downstream does NOT see a truncated 200 OK.
+            if tokio::time::timeout(
+                response_timeout,
+                pump_response_body(br, mode, max_response_body, response_idle, &tx),
+            )
+            .await
+            .is_err()
+            {
+                let _ = tx
+                    .send(Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "upstream response timeout",
+                    )))
+                    .await;
+            }
+        });
+    } else {
+        drop(tx);
+    }
 
     let mut builder = Response::builder().status(code);
     for (k, v) in headers.iter() {
@@ -902,7 +1024,7 @@ where
 }
 
 /// Resolve `host:port` (cached), apply optional IP/hostname pin, connect.
-async fn connect_pinned_upstream(
+pub(super) async fn connect_pinned_upstream(
     host: &str,
     port: u16,
     allowlist: &[String],
@@ -943,13 +1065,13 @@ async fn connect_pinned_upstream(
     for addr in candidates {
         match TcpStream::connect(addr).await {
             Ok(stream) => {
-                if let Ok(peer) = stream.peer_addr() {
-                    if !ip_allowed_by_pin(peer.ip(), &pin) {
-                        return Err(ProxyError::UpstreamNotAllowed(format!(
-                            "connected peer {} rejected by pin",
-                            peer.ip()
-                        )));
-                    }
+                // Fail-closed: always verify connected peer IP against pin.
+                let peer = stream.peer_addr().map_err(ProxyError::Io)?;
+                if !ip_allowed_by_pin(peer.ip(), &pin) {
+                    return Err(ProxyError::UpstreamNotAllowed(format!(
+                        "connected peer {} rejected by pin",
+                        peer.ip()
+                    )));
                 }
                 return Ok(stream);
             }
@@ -1067,10 +1189,16 @@ mod tests {
                     break;
                 }
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(5).any(|w| w == b"0\r\n\r\n") {
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     break;
                 }
             }
+            assert!(
+                !std::str::from_utf8(&buf)
+                    .unwrap()
+                    .contains("Transfer-Encoding: chunked"),
+                "bodyless GET should not send Transfer-Encoding: chunked"
+            );
             // Multi-chunk + trailer; payload must decode to "hello-world".
             let resp = b"HTTP/1.1 200 OK\r\n\
 Transfer-Encoding: chunked\r\n\
@@ -1125,7 +1253,7 @@ X-Trailer: 1\r\n\
                     break;
                 }
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(5).any(|w| w == b"0\r\n\r\n") {
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     break;
                 }
             }
@@ -1182,7 +1310,7 @@ X-Trailer: 1\r\n\
                     break;
                 }
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(5).any(|w| w == b"0\r\n\r\n") {
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     break;
                 }
             }
@@ -1226,5 +1354,16 @@ X-Trailer: 1\r\n\
         assert!(matches!(mode, UpstreamBodyMode::Chunked));
         assert!(headers.get("content-length").is_none());
         assert!(headers.get("x-a").is_some());
+    }
+
+    #[test]
+    fn parse_strips_connection_nominated_hop_by_hop_headers() {
+        let (_, headers, _) = parse_status_and_headers(
+            b"HTTP/1.1 200 OK\r\nConnection: keep-alive, X-Custom-Hop\r\nKeep-Alive: timeout=5\r\nX-Custom-Hop: secret\r\nX-End-To-End: ok",
+        )
+        .unwrap();
+        assert!(headers.get("keep-alive").is_none());
+        assert!(headers.get("x-custom-hop").is_none());
+        assert_eq!(headers.get("x-end-to-end").unwrap(), "ok");
     }
 }

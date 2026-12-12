@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use arc_swap::ArcSwap;
+use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use crate::config::AcmeConfig;
@@ -28,7 +29,7 @@ use super::ari::{
 };
 use super::ari_fetch::{fetch_ari_for_cert_with_ca, fetch_renewal_info_base_with_ca};
 use super::dns::DnsProvider;
-use super::{directory_url, dns_from_config, persist_cert, AcmePaths};
+use super::{directory_url, dns_from_config, persist_cert, write_atomic_secret, AcmePaths};
 
 /// Observable ACME status for admin socket.
 #[derive(Debug, Clone, Default)]
@@ -55,6 +56,8 @@ pub struct AcmeManager {
     pub tls: Option<TlsState>,
     /// Status.
     pub status: Arc<parking_lot::Mutex<AcmeStatus>>,
+    /// Wakes `renewal_loop` immediately on config reload.
+    wake: Arc<Notify>,
 }
 
 impl AcmeManager {
@@ -69,15 +72,16 @@ impl AcmeManager {
                 directory,
                 ..Default::default()
             })),
+            wake: Arc::new(Notify::new()),
         }
     }
 
-    /// Replace live ACME knobs used by the renewal loop (fail-open on values;
-    /// enabling ACME when the loop was never started still needs a process restart).
+    /// Replace live ACME knobs used by the renewal loop and wake it immediately.
     pub fn replace_config(&self, cfg: AcmeConfig) {
         let directory = directory_url(&cfg.directory);
         self.status.lock().directory = directory;
         self.cfg.store(Arc::new(cfg));
+        self.wake.notify_one();
     }
 
     /// Snapshot of live ACME config.
@@ -103,12 +107,11 @@ impl AcmeManager {
         let dns = dns_from_config(&cfg);
 
         let result = issue_certificate(&cfg, &self.paths, dns.as_ref(), &directory).await;
-        // Cloudflare tracks IDs created by this order, so it can also clean up a partial order.
-        if result.is_ok() || cfg.dns_provider == "cloudflare" {
-            for domain in &cfg.domains {
-                if let Err(error) = dns.cleanup(domain).await {
-                    warn!(%domain, %error, "ACME DNS-01 cleanup failed");
-                }
+        // Always clean up presented TXT records (including after partial/failed orders)
+        // so Cloudflare, webhook, and file providers never leave orphan records behind.
+        for domain in &cfg.domains {
+            if let Err(error) = dns.cleanup(domain).await {
+                warn!(%domain, %error, "ACME DNS-01 cleanup failed");
             }
         }
 
@@ -160,10 +163,19 @@ impl AcmeManager {
         self.install_cert(&cert_pem, &key_pem)
     }
 
+    async fn sleep_or_wake(&self, dur: Duration) {
+        tokio::select! {
+            () = tokio::time::sleep(dur) => {}
+            () = self.wake.notified() => {
+                info!("ACME renewal loop woken by configuration reload");
+            }
+        }
+    }
+
     /// Background renewal loop: ARI window when available, else expiry fallback.
     ///
-    /// Wakes at least every 24h to re-fetch ARI / re-evaluate. Failures use
-    /// exponential backoff; previous cert is always retained on order errors.
+    /// Wakes at least every 24h (or earlier on ARI Retry-After / live config reload).
+    /// Failures use exponential backoff; previous cert is always retained on order errors.
     /// When live config sets `enabled = false`, the loop idles without ordering.
     pub async fn renewal_loop(self: Arc<Self>) {
         let mut backoff = Duration::from_secs(30);
@@ -172,7 +184,7 @@ impl AcmeManager {
         loop {
             if !self.config_snapshot().enabled {
                 info!("ACME disabled in live config; idle");
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                self.sleep_or_wake(Duration::from_secs(60)).await;
                 continue;
             }
             if !self.paths.cert_path.exists() || !self.paths.key_path.exists() {
@@ -180,20 +192,21 @@ impl AcmeManager {
                 match self.order_once().await {
                     Ok(()) => backoff = Duration::from_secs(30),
                     Err(_) => {
-                        tokio::time::sleep(backoff).await;
+                        self.sleep_or_wake(backoff).await;
                         backoff = (backoff * 2).min(max_backoff);
                     }
                 }
                 continue;
             }
 
-            match self.plan_renewal().await {
+            let (schedule, ari_retry) = self.plan_renewal_with_retry().await;
+            match schedule {
                 RenewSchedule::Now { reason } => {
                     info!(reason, "ACME renewal due");
                     match self.order_once().await {
                         Ok(()) => backoff = Duration::from_secs(30),
                         Err(_) => {
-                            tokio::time::sleep(backoff).await;
+                            self.sleep_or_wake(backoff).await;
                             backoff = (backoff * 2).min(max_backoff);
                         }
                     }
@@ -205,16 +218,19 @@ impl AcmeManager {
                         match self.order_once().await {
                             Ok(()) => backoff = Duration::from_secs(30),
                             Err(_) => {
-                                tokio::time::sleep(backoff).await;
+                                self.sleep_or_wake(backoff).await;
                                 backoff = (backoff * 2).min(max_backoff);
                             }
                         }
                         continue;
                     }
                     let now = SystemTime::now();
-                    let delay = sleep_until(now, at, max_sleep);
+                    let effective_max = ari_retry
+                        .map(|r| r.clamp(Duration::from_secs(60), max_sleep))
+                        .unwrap_or(max_sleep);
+                    let delay = sleep_until(now, at, effective_max);
                     info!(reason, ?delay, "ACME renewal sleep");
-                    tokio::time::sleep(delay).await;
+                    self.sleep_or_wake(delay).await;
                 }
             }
         }
@@ -222,18 +238,24 @@ impl AcmeManager {
 
     /// Decide whether to renew now or sleep (ARI → expiry fallback → 24h).
     pub async fn plan_renewal(&self) -> RenewSchedule {
+        self.plan_renewal_with_retry().await.0
+    }
+
+    async fn plan_renewal_with_retry(&self) -> (RenewSchedule, Option<Duration>) {
         let cfg = self.config_snapshot();
         let now = SystemTime::now();
         let cert_pem = std::fs::read(&self.paths.cert_path).ok();
         let not_after = cert_pem.as_ref().and_then(|p| not_after_from_pem(p).ok());
 
         let mut ari_window = None;
+        let mut ari_retry = None;
         let mut ari_active = false;
         if cfg.ari {
             if let Some(ref pem) = cert_pem {
                 match self.try_fetch_ari(pem).await {
-                    Ok(Some(window)) => {
+                    Ok(Some((window, retry))) => {
                         ari_window = Some(window);
+                        ari_retry = Some(retry);
                         ari_active = true;
                     }
                     Ok(None) => {
@@ -261,13 +283,13 @@ impl AcmeManager {
                 RenewSchedule::Later { reason, .. } => (*reason).to_string(),
             });
         }
-        schedule
+        (schedule, ari_retry)
     }
 
     async fn try_fetch_ari(
         &self,
         cert_pem: &[u8],
-    ) -> Result<Option<super::ari::AriWindow>, String> {
+    ) -> Result<Option<(super::ari::AriWindow, Duration)>, String> {
         let cfg = self.config_snapshot();
         let directory = directory_url(&cfg.directory);
         let Some(base) =
@@ -276,21 +298,50 @@ impl AcmeManager {
             return Ok(None);
         };
         let cert_id = certificate_id_from_pem(cert_pem)?;
-        let (info, _retry) =
+        let (info, retry) =
             fetch_ari_for_cert_with_ca(&base, &cert_id, cfg.ca_bundle.as_deref()).await?;
-        Ok(Some(info.window))
+        Ok(Some((info.window, retry)))
     }
 }
 
-async fn issue_certificate(
+async fn load_or_create_account(
     cfg: &AcmeConfig,
     paths: &AcmePaths,
-    dns: &dyn DnsProvider,
     directory: &str,
-) -> Result<(Vec<u8>, Vec<u8>), String> {
-    use instant_acme::{Account, ChallengeType, Identifier, NewAccount, NewOrder, OrderStatus};
+) -> Result<instant_acme::Account, String> {
+    use instant_acme::{Account, AccountCredentials, NewAccount};
 
-    paths.ensure().map_err(|e| e.to_string())?;
+    // Reuse persisted account credentials when they match the configured directory host
+    // so renewals do not register a new ACME account every cycle.
+    let dir_host = directory
+        .parse::<http::Uri>()
+        .ok()
+        .and_then(|u| u.host().map(str::to_ascii_lowercase));
+    if let Ok(raw) = std::fs::read_to_string(&paths.account_path) {
+        let host_matches = dir_host
+            .as_deref()
+            .is_some_and(|h| raw.to_ascii_lowercase().contains(h));
+        if host_matches {
+            if let Ok(creds) = serde_json::from_str::<AccountCredentials>(&raw) {
+                let http = super::http_client::acme_http_client_with_ca(
+                    directory,
+                    cfg.ca_bundle.as_deref(),
+                )?;
+                match Account::builder_with_http(http)
+                    .from_credentials(creds)
+                    .await
+                {
+                    Ok(account) => {
+                        info!(path = %paths.account_path.display(), "reusing existing ACME account");
+                        return Ok(account);
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "persisted ACME account unusable; creating fresh account");
+                    }
+                }
+            }
+        }
+    }
 
     let contact: Vec<String> = if cfg.email.is_empty() {
         vec![]
@@ -313,8 +364,23 @@ async fn issue_certificate(
         .map_err(|e| format!("ACME account: {e}"))?;
 
     if let Ok(json) = serde_json::to_string_pretty(&creds) {
-        let _ = std::fs::write(&paths.account_path, json);
+        if let Err(e) = write_atomic_secret(&paths.account_path, json.as_bytes()) {
+            warn!(error = %e, path = %paths.account_path.display(), "failed to persist ACME account credentials");
+        }
     }
+    Ok(account)
+}
+
+async fn issue_certificate(
+    cfg: &AcmeConfig,
+    paths: &AcmePaths,
+    dns: &dyn DnsProvider,
+    directory: &str,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    use instant_acme::{AuthorizationStatus, ChallengeType, Identifier, NewOrder, OrderStatus};
+
+    paths.ensure().map_err(|e| e.to_string())?;
+    let account = load_or_create_account(cfg, paths, directory).await?;
 
     let identifiers: Vec<Identifier> = cfg
         .domains
@@ -326,12 +392,25 @@ async fn issue_certificate(
         .await
         .map_err(|e| format!("ACME new_order: {e}"))?;
 
-    // Pass 1: publish all TXT records (needed before any set_ready for apex+wildcard).
+    let mut presented_any = false;
+    // Pass 1: publish TXT records for Pending authorizations (skip already-Valid ones).
     {
         let mut authorizations = order.authorizations();
         while let Some(result) = authorizations.next().await {
             let mut authz = result.map_err(|e| format!("ACME authorizations: {e}"))?;
             let domain = authz.identifier().to_string();
+            match authz.status {
+                AuthorizationStatus::Valid => {
+                    info!(%domain, "ACME authorization already valid; skipping DNS-01");
+                    continue;
+                }
+                AuthorizationStatus::Pending => {}
+                other => {
+                    return Err(format!(
+                        "ACME authorization for {domain} has unexpected status {other:?}"
+                    ));
+                }
+            }
             let challenge = authz
                 .challenge(ChallengeType::Dns01)
                 .ok_or_else(|| format!("no DNS-01 challenge for {domain}"))?;
@@ -339,11 +418,12 @@ async fn issue_certificate(
             dns.present(&domain, &dns_value)
                 .await
                 .map_err(|e| format!("dns present: {e}"))?;
+            presented_any = true;
             info!(%domain, "DNS-01 TXT presented");
         }
     }
 
-    if cfg.dns_propagation_wait_secs > 0 {
+    if presented_any && cfg.dns_propagation_wait_secs > 0 {
         info!(
             secs = cfg.dns_propagation_wait_secs,
             "waiting for DNS propagation (set TXT records now if using file provider)"
@@ -351,11 +431,14 @@ async fn issue_certificate(
         tokio::time::sleep(Duration::from_secs(cfg.dns_propagation_wait_secs)).await;
     }
 
-    // Pass 2: mark challenges ready after optional manual DNS wait.
-    {
+    // Pass 2: mark Pending challenges ready after optional manual DNS wait.
+    if presented_any {
         let mut authorizations = order.authorizations();
         while let Some(result) = authorizations.next().await {
             let mut authz = result.map_err(|e| format!("ACME authorizations (ready): {e}"))?;
+            if authz.status != AuthorizationStatus::Pending {
+                continue;
+            }
             let domain = authz.identifier().to_string();
             let mut challenge = authz
                 .challenge(ChallengeType::Dns01)
@@ -375,7 +458,6 @@ async fn issue_certificate(
     };
     let mut delay = Duration::from_millis(250);
     for _ in 0..poll_rounds {
-        tokio::time::sleep(delay).await;
         let state = order
             .refresh()
             .await
@@ -386,6 +468,7 @@ async fn issue_certificate(
                 return Err("ACME order became invalid".into());
             }
             _ => {
+                tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(2));
             }
         }

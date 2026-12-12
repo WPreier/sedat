@@ -30,6 +30,15 @@ use tracing::warn;
 
 use crate::config::LimitsConfig;
 
+/// Upper bound on distinct tracked client IPs (bounds memory under DDoS).
+const MAX_TRACKED_IPS: usize = 100_000;
+/// Upper bound on distinct per-route token-bucket entries.
+const MAX_TRACKED_ROUTE_IPS: usize = 100_000;
+/// Idle age after which a non-banned bucket may be evicted when full.
+const STALE_BUCKET_SECS: u64 = 300;
+/// Minimum interval between sliding-extend publishes to the shared ban file.
+const BAN_SHARE_EXTEND_MIN_SECS: u64 = 5;
+
 /// Shared limiter state for the process.
 #[derive(Debug)]
 pub struct Limiter {
@@ -37,7 +46,7 @@ pub struct Limiter {
     cfg: Mutex<LimitsConfig>,
     active: AtomicUsize,
     ips: DashMap<IpAddr, Mutex<IpLimitState>>,
-    /// Per-route buckets keyed by `host\\0prefix\\0ip` (no ban side-effects).
+    /// Per-route buckets keyed by `host\0prefix\0ip` (no ban side-effects).
     route_ips: DashMap<String, Mutex<TokenBucket>>,
     /// Optional file-backed replica ban share (P12.6); swapped on reload (P14.6).
     share: Mutex<Option<Arc<BanShareStore>>>,
@@ -87,6 +96,8 @@ struct IpLimitState {
     banned_until: Option<Instant>,
     /// Last time an `Extended` audit was emitted (throttle).
     last_extend_audit: Option<Instant>,
+    /// Last time a sliding-extend ban was flushed to the shared ban file.
+    last_share_publish: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -249,6 +260,83 @@ impl Limiter {
         self.ban_hits_total.load(Ordering::Relaxed)
     }
 
+    fn evict_ips_if_full(&self, incoming: IpAddr) {
+        if self.ips.len() < MAX_TRACKED_IPS || self.ips.contains_key(&incoming) {
+            return;
+        }
+        let now = Instant::now();
+        let stale_cutoff = Duration::from_secs(STALE_BUCKET_SECS);
+        let mut to_remove = Vec::with_capacity(256);
+        for entry in self.ips.iter() {
+            if let Some(st) = entry.value().try_lock() {
+                let banned = st.banned_until.is_some_and(|u| now < u);
+                if !banned && now.duration_since(st.bucket.last) >= stale_cutoff {
+                    to_remove.push(*entry.key());
+                    if to_remove.len() >= 1024 {
+                        break;
+                    }
+                }
+            }
+        }
+        for k in &to_remove {
+            self.ips.remove(k);
+        }
+        if self.ips.len() < MAX_TRACKED_IPS {
+            return;
+        }
+        // Fallback: evict arbitrary non-banned entries so memory stays bounded.
+        let mut fallback = Vec::with_capacity(256);
+        for entry in self.ips.iter() {
+            if let Some(st) = entry.value().try_lock() {
+                let banned = st.banned_until.is_some_and(|u| now < u);
+                if !banned {
+                    fallback.push(*entry.key());
+                    if fallback.len() >= 256 {
+                        break;
+                    }
+                }
+            }
+        }
+        for k in &fallback {
+            self.ips.remove(k);
+        }
+    }
+
+    fn evict_route_ips_if_full(&self, incoming: &str) {
+        if self.route_ips.len() < MAX_TRACKED_ROUTE_IPS || self.route_ips.contains_key(incoming) {
+            return;
+        }
+        let now = Instant::now();
+        let stale_cutoff = Duration::from_secs(STALE_BUCKET_SECS);
+        let mut to_remove = Vec::with_capacity(256);
+        for entry in self.route_ips.iter() {
+            if let Some(bucket) = entry.value().try_lock() {
+                if now.duration_since(bucket.last) >= stale_cutoff {
+                    to_remove.push(entry.key().clone());
+                    if to_remove.len() >= 1024 {
+                        break;
+                    }
+                }
+            }
+        }
+        for k in &to_remove {
+            self.route_ips.remove(k);
+        }
+        if self.route_ips.len() < MAX_TRACKED_ROUTE_IPS {
+            return;
+        }
+        let mut fallback = Vec::with_capacity(256);
+        for entry in self.route_ips.iter() {
+            fallback.push(entry.key().clone());
+            if fallback.len() >= 256 {
+                break;
+            }
+        }
+        for k in &fallback {
+            self.route_ips.remove(k);
+        }
+    }
+
     /// Rate-limit + temporary ban check for `ip`.
     ///
     /// `limits` is taken from the live config (reload-friendly). When
@@ -265,6 +353,7 @@ impl Limiter {
         let strike_threshold = limits.ban_after_rate_limit_strikes;
         let ban_secs = limits.ban_duration_secs;
 
+        self.evict_ips_if_full(ip);
         let entry = self
             .ips
             .entry(ip)
@@ -283,14 +372,22 @@ impl Limiter {
                 st.strikes = 0;
                 st.attack_strikes = 0;
                 st.last_extend_audit = None;
+                st.last_share_publish = None;
                 lifecycle = Some(BanLifecycle::Expired);
             } else {
                 let remaining = until.saturating_duration_since(now).as_secs().max(1);
                 let mut extend_life = None;
+                let mut publish_until = None;
                 if limits.ban_extend_while_banned && ban_secs > 0 {
                     let new_until = now + Duration::from_secs(ban_secs);
                     st.banned_until = Some(new_until);
-                    self.publish_ban_share(ip, new_until);
+                    let share_due = st.last_share_publish.is_none_or(|t| {
+                        now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
+                    });
+                    if share_due {
+                        st.last_share_publish = Some(now);
+                        publish_until = Some(new_until);
+                    }
                     let interval = limits.ban_extend_min_interval_secs;
                     let audit_ok = match st.last_extend_audit {
                         None => true,
@@ -303,6 +400,11 @@ impl Limiter {
                             previous_remaining_secs: remaining,
                         });
                     }
+                }
+                drop(st);
+                drop(entry);
+                if let Some(u) = publish_until {
+                    self.publish_ban_share(ip, u);
                 }
                 self.ban_hits_total.fetch_add(1, Ordering::Relaxed);
                 return RateCheck {
@@ -326,10 +428,12 @@ impl Limiter {
             let new_until = now + Duration::from_secs(ban_secs);
             st.banned_until = Some(new_until);
             st.last_extend_audit = None;
+            st.last_share_publish = Some(now);
             let strikes = st.strikes;
             st.strikes = 0;
             st.attack_strikes = 0;
             drop(st);
+            drop(entry);
             self.publish_ban_share(ip, new_until);
             self.ban_hits_total.fetch_add(1, Ordering::Relaxed);
             return RateCheck {
@@ -348,7 +452,7 @@ impl Limiter {
         }
     }
 
-    /// Per-route token bucket (no ban strikes). Key = `host\\0prefix`.
+    /// Per-route token bucket (no ban strikes). Key = `host\0prefix`.
     ///
     /// Call only when the route sets `rate_limit_per_ip` and/or `rate_limit_burst`.
     pub fn check_route_rate(
@@ -362,6 +466,7 @@ impl Limiter {
         let rate = f64::from(rate_per_ip.max(1));
         let burst = f64::from(burst.max(1));
         let key = format!("{route_key}\0{ip}");
+        self.evict_route_ips_if_full(&key);
         let entry = self
             .route_ips
             .entry(key)
@@ -403,6 +508,7 @@ impl Limiter {
                 st.strikes = 0;
                 st.attack_strikes = 0;
                 st.last_extend_audit = None;
+                st.last_share_publish = None;
                 continue;
             }
             out.push(BanEntry {
@@ -437,6 +543,7 @@ impl Limiter {
 
         let rate = f64::from(limits.rate_limit_per_ip);
         let burst = f64::from(limits.rate_limit_burst);
+        self.evict_ips_if_full(ip);
         let entry = self
             .ips
             .entry(ip)
@@ -447,11 +554,22 @@ impl Limiter {
         if let Some(until) = st.banned_until {
             if now < until {
                 // Already banned: optionally slide TTL like check_rate.
+                let mut publish_until = None;
                 if limits.ban_extend_while_banned {
                     let new_until = now + Duration::from_secs(ban_secs);
                     st.banned_until = Some(new_until);
-                    drop(st);
-                    self.publish_ban_share(ip, new_until);
+                    let share_due = st.last_share_publish.is_none_or(|t| {
+                        now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
+                    });
+                    if share_due {
+                        st.last_share_publish = Some(now);
+                        publish_until = Some(new_until);
+                    }
+                }
+                drop(st);
+                drop(entry);
+                if let Some(u) = publish_until {
+                    self.publish_ban_share(ip, u);
                 }
                 return None;
             }
@@ -459,6 +577,7 @@ impl Limiter {
             st.strikes = 0;
             st.attack_strikes = 0;
             st.last_extend_audit = None;
+            st.last_share_publish = None;
         }
 
         st.attack_strikes = st.attack_strikes.saturating_add(1);
@@ -468,10 +587,12 @@ impl Limiter {
         let new_until = now + Duration::from_secs(ban_secs);
         st.banned_until = Some(new_until);
         st.last_extend_audit = None;
+        st.last_share_publish = Some(now);
         let strikes = st.attack_strikes;
         st.attack_strikes = 0;
         st.strikes = 0;
         drop(st);
+        drop(entry);
         self.publish_ban_share(ip, new_until);
         self.ban_hits_total.fetch_add(1, Ordering::Relaxed);
         Some(BanLifecycle::Applied {
@@ -486,31 +607,32 @@ impl Limiter {
     /// (no active ban to lift).
     pub fn unban(&self, ip: IpAddr) -> bool {
         let ip = crate::config::canonical_ip(ip);
-        let Some(entry) = self.ips.get(&ip) else {
-            // Still publish tombstone so replicas clear.
-            self.publish_unban_share(ip);
-            return false;
-        };
-        let mut st = entry.lock();
-        let now = Instant::now();
-        let cleared = match st.banned_until {
-            Some(until) if now < until => {
-                st.banned_until = None;
-                st.strikes = 0;
-                st.attack_strikes = 0;
-                st.last_extend_audit = None;
-                true
+        let cleared = if let Some(entry) = self.ips.get(&ip) {
+            let mut st = entry.lock();
+            let now = Instant::now();
+            match st.banned_until {
+                Some(until) if now < until => {
+                    st.banned_until = None;
+                    st.strikes = 0;
+                    st.attack_strikes = 0;
+                    st.last_extend_audit = None;
+                    st.last_share_publish = None;
+                    true
+                }
+                Some(_) => {
+                    st.banned_until = None;
+                    st.strikes = 0;
+                    st.attack_strikes = 0;
+                    st.last_extend_audit = None;
+                    st.last_share_publish = None;
+                    false
+                }
+                None => false,
             }
-            Some(_) => {
-                st.banned_until = None;
-                st.strikes = 0;
-                st.attack_strikes = 0;
-                st.last_extend_audit = None;
-                false
-            }
-            None => false,
+        } else {
+            false
         };
-        drop(st);
+        // Always publish tombstone outside any DashMap shard lock so replicas clear.
         self.publish_unban_share(ip);
         cleared
     }
@@ -549,33 +671,44 @@ impl Limiter {
 
     fn apply_shared_view(&self, view: SharedBanView) {
         let ip = crate::config::canonical_ip(view.ip);
-        let (rate, burst) = {
-            let c = self.cfg.lock();
-            (
-                f64::from(c.rate_limit_per_ip),
-                f64::from(c.rate_limit_burst),
-            )
-        };
-        let entry = self
-            .ips
-            .entry(ip)
-            .or_insert_with(|| Mutex::new(IpLimitState::new(rate, burst)));
-        let mut st = entry.lock();
         match view.until {
             None => {
-                st.banned_until = None;
-                st.strikes = 0;
-                st.last_extend_audit = None;
+                if let Some(entry) = self.ips.get(&ip) {
+                    let mut st = entry.lock();
+                    st.banned_until = None;
+                    st.strikes = 0;
+                    st.attack_strikes = 0;
+                    st.last_extend_audit = None;
+                    st.last_share_publish = None;
+                }
             }
             Some(until_sys) => {
                 let until_i = system_to_instant(until_sys);
                 let now = Instant::now();
                 if until_i <= now {
-                    st.banned_until = None;
-                    st.strikes = 0;
-                    st.last_extend_audit = None;
+                    if let Some(entry) = self.ips.get(&ip) {
+                        let mut st = entry.lock();
+                        st.banned_until = None;
+                        st.strikes = 0;
+                        st.attack_strikes = 0;
+                        st.last_extend_audit = None;
+                        st.last_share_publish = None;
+                    }
                     return;
                 }
+                let (rate, burst) = {
+                    let c = self.cfg.lock();
+                    (
+                        f64::from(c.rate_limit_per_ip),
+                        f64::from(c.rate_limit_burst),
+                    )
+                };
+                self.evict_ips_if_full(ip);
+                let entry = self
+                    .ips
+                    .entry(ip)
+                    .or_insert_with(|| Mutex::new(IpLimitState::new(rate, burst)));
+                let mut st = entry.lock();
                 match st.banned_until {
                     Some(local) if local >= until_i => {}
                     _ => {
@@ -650,6 +783,7 @@ impl IpLimitState {
             attack_strikes: 0,
             banned_until: None,
             last_extend_audit: None,
+            last_share_publish: None,
         }
     }
 }

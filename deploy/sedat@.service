@@ -45,7 +45,7 @@ LockPersonality=true
 # Shared ban file lives under /var/lib/sedat (not only %%i).
 ReadWritePaths=/var/lib/sedat /run/sedat
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN
 
 MemoryHigh=384M
 MemoryMax=512M

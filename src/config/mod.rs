@@ -29,9 +29,10 @@ pub use validate::{
     is_cidr_entry, parse_cidr, validate_config, ValidationError,
 };
 
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use thiserror::Error;
 
@@ -40,6 +41,8 @@ pub const ACTIVE_CONFIG_NAME: &str = ".sedat.active.toml";
 
 /// Current supported schema version.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+static ACTIVE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Errors while loading or activating configuration.
 #[derive(Debug, Error)]
@@ -205,40 +208,49 @@ fn read_config_file(path: &Path) -> Result<String, ConfigError> {
     })
 }
 
+/// Atomically write the active config with mode 0600 from creation time (no TOCTOU window).
 fn write_active(path: &Path, text: &str) -> Result<(), ConfigError> {
-    fs::write(path, text).map_err(|error| {
-        ConfigError::Io(io::Error::new(
+    let seq = ACTIVE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut tmp_name = path
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| ACTIVE_CONFIG_NAME.into());
+    tmp_name.push(format!(".{pid}.{seq}.tmp"));
+    let tmp = path.with_file_name(tmp_name);
+
+    let write_res = (|| -> io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(ConfigError::Io(io::Error::new(
             error.kind(),
             format!(
                 "cannot write active configuration {}: {error}",
                 path.display()
             ),
-        ))
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(path)
-            .map_err(|error| {
-                ConfigError::Io(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "cannot read permissions of active configuration {}: {error}",
-                        path.display()
-                    ),
-                ))
-            })?
-            .permissions();
-        perms.set_mode(0o600);
-        fs::set_permissions(path, perms).map_err(|error| {
-            ConfigError::Io(io::Error::new(
-                error.kind(),
-                format!(
-                    "cannot restrict active configuration {} to mode 0600: {error}",
-                    path.display()
-                ),
-            ))
-        })?;
+        )));
+    }
+    if let Err(error) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(ConfigError::Io(io::Error::new(
+            error.kind(),
+            format!(
+                "cannot install active configuration {}: {error}",
+                path.display()
+            ),
+        )));
     }
     Ok(())
 }

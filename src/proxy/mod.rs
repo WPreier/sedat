@@ -51,6 +51,7 @@ pub use upstream_pin::{
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
@@ -58,7 +59,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
@@ -288,39 +289,81 @@ pub fn html_response(status: StatusCode, body: &str) -> Response<BoxBody> {
         .expect("response")
 }
 
-/// Reject obvious HTTP request-smuggling shapes (CL + TE together).
+/// Reject obvious HTTP request-smuggling shapes (CL + TE together or conflicting CLs).
 fn has_smuggling_headers<B>(req: &Request<B>) -> bool {
     let has_te = req
         .headers()
         .keys()
         .any(|k| k.as_str().eq_ignore_ascii_case("transfer-encoding"));
-    let has_cl = req
-        .headers()
-        .keys()
-        .any(|k| k.as_str().eq_ignore_ascii_case("content-length"));
+    let mut first_cl: Option<&str> = None;
+    let mut has_cl = false;
+    for v in req.headers().get_all(hyper::header::CONTENT_LENGTH) {
+        has_cl = true;
+        let Ok(s) = v.to_str() else {
+            return true;
+        };
+        for part in s.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                return true;
+            }
+            match first_cl {
+                None => first_cl = Some(trimmed),
+                Some(prev) if prev != trimmed => return true,
+                Some(_) => {}
+            }
+        }
+    }
     has_te && has_cl
 }
 
-/// Scan raw HTTP/1 header block for CL+TE (hyper may normalize before the handler).
+/// Scan raw HTTP/1 header block for CL+TE, conflicting duplicate CLs, or obfuscated header names.
 #[must_use]
 pub fn raw_http_headers_smuggling(buf: &[u8]) -> bool {
     let end = buf
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .map(|i| i + 4)
+        .or_else(|| buf.windows(2).position(|w| w == b"\n\n").map(|i| i + 2))
         .unwrap_or(buf.len());
     let text = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-    let mut cl = false;
-    let mut te = false;
-    for line in text.split("\r\n").skip(1) {
-        if line.starts_with("content-length:") {
-            cl = true;
+    let mut cl_first: Option<String> = None;
+    let mut has_cl = false;
+    let mut has_te = false;
+    for raw_line in text.split('\n').skip(1) {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            break;
         }
-        if line.starts_with("transfer-encoding:") {
-            te = true;
+        let Some((name_raw, val_raw)) = line.split_once(':') else {
+            continue;
+        };
+        let name_trimmed = name_raw.trim();
+        let has_obs_space = name_raw != name_trimmed;
+        if name_trimmed == "content-length" {
+            if has_obs_space {
+                return true;
+            }
+            has_cl = true;
+            for part in val_raw.split(',') {
+                let v = part.trim();
+                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                    return true;
+                }
+                match &cl_first {
+                    None => cl_first = Some(v.to_string()),
+                    Some(prev) if prev != v => return true,
+                    Some(_) => {}
+                }
+            }
+        } else if name_trimmed == "transfer-encoding" {
+            if has_obs_space {
+                return true;
+            }
+            has_te = true;
         }
     }
-    cl && te
+    has_cl && has_te
 }
 
 /// Read until end of HTTP/1 headers (or `max` bytes), for pre-hyper smuggling checks.
@@ -344,7 +387,10 @@ async fn read_http_header_block(
     Ok(buf)
 }
 
-/// Handle a single HTTP request (HTTP/1.1, H2, or H3-collected body).
+/// Handle a single HTTP request (HTTP/1.1, H2, or H3).
+///
+/// Infers `on_tls = tls_sni.is_some()`. Prefer [`handle_request_with_tls`] on TLS/QUIC
+/// listeners where a client may connect without SNI (e.g. IP literal).
 pub async fn handle_request<B>(
     req: Request<B>,
     peer: SocketAddr,
@@ -356,8 +402,24 @@ where
     B::Data: Send,
     B::Error: std::error::Error + Send + Sync + 'static,
 {
-    let cfg = state.config.load_full();
     let on_tls = tls_sni.is_some();
+    handle_request_with_tls(req, peer, state, on_tls, tls_sni).await
+}
+
+/// Handle a single HTTP request with an explicit transport TLS flag.
+pub async fn handle_request_with_tls<B>(
+    req: Request<B>,
+    peer: SocketAddr,
+    state: ProxyState,
+    on_tls: bool,
+    tls_sni: Option<String>,
+) -> Result<Response<BoxBody>, Infallible>
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let cfg = state.config.load_full();
     let rid = resolve_request_id(
         req.headers(),
         cfg.logging.request_id,
@@ -524,10 +586,6 @@ where
         ));
     }
 
-    if let Some(resp) = embed::maybe_serve(&cfg.embedded_docs, &path) {
-        return Ok(finalize_client_response(resp, &cfg, rid_ref, on_tls));
-    }
-
     // HTTP/1.1: Host header. HTTP/2: often only :authority (uri.authority) — Chrome does this.
     let host = request_hostname(&req);
     if host.is_empty() {
@@ -546,7 +604,7 @@ where
     }
 
     if let Some(ref sni) = tls_sni {
-        if !sni.eq_ignore_ascii_case(&host) && host != "localhost" {
+        if !sni.eq_ignore_ascii_case(&host) {
             return Ok(deny_response(
                 &state,
                 &cfg,
@@ -559,6 +617,13 @@ where
                 Some(&path),
                 on_tls,
             ));
+        }
+    }
+
+    // Embedded docs are served only after Host + SNI validation and only for safe methods.
+    if matches!(*req.method(), Method::GET | Method::HEAD) {
+        if let Some(resp) = embed::maybe_serve(&cfg.embedded_docs, &path) {
+            return Ok(finalize_client_response(resp, &cfg, rid_ref, on_tls));
         }
     }
 
@@ -637,24 +702,25 @@ where
         Some(0) => usize::MAX,
         Some(n) => n,
     };
-    let request_timeout = std::time::Duration::from_secs(
+    let request_timeout = Duration::from_secs(
         route
             .request_timeout_secs
             .unwrap_or_else(|| state.limiter.request_timeout().as_secs()),
     );
-    let response_timeout = std::time::Duration::from_secs(
+    let response_timeout = Duration::from_secs(
         route
             .response_timeout_secs
             .unwrap_or(request_timeout.as_secs()),
     );
-    let response_idle = std::time::Duration::from_secs(
+    let response_idle = Duration::from_secs(
         route
             .response_idle_timeout_secs
             .unwrap_or_else(|| state.limiter.idle_timeout().as_secs().max(1)),
     );
+    let outer_timeout = request_timeout.max(response_timeout);
 
     let proxied = tokio::time::timeout(
-        request_timeout,
+        outer_timeout,
         proxy_request(
             req,
             peer,
@@ -702,14 +768,28 @@ where
             } else {
                 warn!(error = %e, "upstream proxy error");
             }
-            let (status, reason) = match &e {
-                ProxyError::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
-                ProxyError::UpstreamNotAllowed(_) => (StatusCode::BAD_GATEWAY, "upstream_ip_pin"),
-                ProxyError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "upstream_timeout"),
-                ProxyError::AllUpstreamsDown => {
-                    (StatusCode::SERVICE_UNAVAILABLE, "upstream_all_down")
-                }
-                _ => (StatusCode::BAD_GATEWAY, "upstream_error"),
+            let (status, reason, client_detail) = match &e {
+                ProxyError::BodyTooLarge => (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "body_too_large",
+                    "Request body exceeds configured limit",
+                ),
+                ProxyError::UpstreamNotAllowed(_) => (
+                    StatusCode::BAD_GATEWAY,
+                    "upstream_ip_pin",
+                    "Upstream not allowed by allowlist",
+                ),
+                ProxyError::Timeout => (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "upstream_timeout",
+                    "Upstream timed out",
+                ),
+                ProxyError::AllUpstreamsDown => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "upstream_all_down",
+                    "All upstreams are currently unavailable",
+                ),
+                _ => (StatusCode::BAD_GATEWAY, "upstream_error", "Upstream error"),
             };
             state.audit.emit_proxy_deny(
                 reason,
@@ -726,7 +806,7 @@ where
                 _ => "502 Bad Gateway",
             };
             let mut resp = finalize_client_response(
-                html_response(status, &format!("<h1>{title}</h1><p>{e}</p>")),
+                html_response(status, &format!("<h1>{title}</h1><p>{client_detail}</p>")),
                 &cfg,
                 rid_ref,
                 on_tls,
@@ -747,7 +827,7 @@ where
             let mut resp = finalize_client_response(
                 html_response(
                     StatusCode::GATEWAY_TIMEOUT,
-                    "<h1>504 Gateway Timeout</h1><p>upstream timeout</p>",
+                    "<h1>504 Gateway Timeout</h1><p>Upstream timed out</p>",
                 ),
                 &cfg,
                 rid_ref,
@@ -759,9 +839,20 @@ where
     }
 }
 
-/// Hostname without port (`example.com:8443` → `example.com`). Not for IPv6 literals.
-fn hostname_only(hostport: &str) -> &str {
-    hostport.split(':').next().unwrap_or(hostport)
+/// Hostname without port (`example.com:8443` → `example.com`, `[::1]:8443` → `[::1]`).
+pub(crate) fn hostname_only(hostport: &str) -> &str {
+    let s = hostport.trim();
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &s[..end + 2];
+        }
+        return s;
+    }
+    // Bare IPv6 literal without brackets (more than one colon): do not truncate.
+    if s.bytes().filter(|&b| b == b':').count() > 1 {
+        return s;
+    }
+    s.split(':').next().unwrap_or(s)
 }
 
 /// Effective request host for routing: `Host` header, else HTTP/2 `:authority`.
@@ -782,14 +873,30 @@ pub(crate) fn request_hostname<B>(req: &Request<B>) -> String {
 }
 
 fn path_has_traversal(path: &str) -> bool {
-    path.split('/').any(|s| s == "..")
+    if path.split('/').any(|s| s == "..") {
+        return true;
+    }
+    let lc = path.to_ascii_lowercase();
+    lc.contains("%2e%2e")
+        || lc.contains(".%2e")
+        || lc.contains("%2e.")
+        || lc.contains("%2f")
+        || lc.contains("%5c")
+        || lc.contains("%00")
 }
 
 /// Accept loop for plain HTTP/1.1 (with inbound PROXY policy + idle timeout).
 pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Result<()> {
     info!(addr = %listener.local_addr()?, "HTTP listener ready");
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(error = %e, "HTTP accept error; backing off briefly");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
         let state = state.clone();
         let Some(_slot) = ConnectionGuard::acquire(state.limiter.clone()) else {
             warn!(%peer, "connection limit reached");
@@ -798,17 +905,21 @@ pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Re
         tokio::spawn(async move {
             let _slot = _slot;
             let cfg = state.config.load();
-            let accepted = match accept_with_inbound_proxy_placement(
-                stream,
-                peer,
-                cfg.proxy_protocol.inbound_enabled,
-                &cfg.proxy_protocol.inbound_allowlist,
-                &cfg.proxy_protocol.inbound_placement,
+            let idle = state.limiter.idle_timeout().max(Duration::from_secs(1));
+            let accepted = match tokio::time::timeout(
+                idle,
+                accept_with_inbound_proxy_placement(
+                    stream,
+                    peer,
+                    cfg.proxy_protocol.inbound_enabled,
+                    &cfg.proxy_protocol.inbound_allowlist,
+                    &cfg.proxy_protocol.inbound_placement,
+                ),
             )
             .await
             {
-                Ok(Ok(v)) => v,
-                Ok(Err(reason)) => {
+                Ok(Ok(Ok(v))) => v,
+                Ok(Ok(Err(reason))) => {
                     warn!(
                         %peer,
                         reason = reason.as_str(),
@@ -819,29 +930,45 @@ pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Re
                         .emit_proxy_reject(&peer.to_string(), reason.as_str(), "plaintext");
                     return;
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     tracing::debug!(error = %e, %peer, "inbound PROXY probe failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::debug!(%peer, "inbound PROXY probe timed out");
                     return;
                 }
             };
             let (mut stream, client) = accepted;
-            let idle = state.limiter.request_timeout();
             let max_hdr = state.limiter.max_header_bytes();
             let cfg_early = state.config.load_full();
             // Pre-hyper raw scan: hyper may drop CL or TE before our handler sees both.
-            let header_block = match read_http_header_block(&mut stream, max_hdr).await {
-                Ok(b) => b,
-                Err(e) => {
+            let header_block = match tokio::time::timeout(
+                idle,
+                read_http_header_block(&mut stream, max_hdr),
+            )
+            .await
+            {
+                Ok(Ok(b)) => b,
+                Ok(Err(e)) => {
                     tracing::debug!(error = %e, %peer, "header read failed");
                     return;
                 }
+                Err(_) => {
+                    tracing::debug!(%peer, "header read timed out");
+                    return;
+                }
             };
+            // Clean 0-byte EOF (e.g. TCP health probe): close quietly without banning.
+            if header_block.is_empty() {
+                return;
+            }
             if !http_headers_complete(&header_block) {
                 write_early_http_deny(
                     &mut stream,
                     &state,
                     &cfg_early,
-                    peer,
+                    client,
                     &header_block,
                     StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
                     "header_bomb",
@@ -855,7 +982,7 @@ pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Re
                     &mut stream,
                     &state,
                     &cfg_early,
-                    peer,
+                    client,
                     &header_block,
                     StatusCode::BAD_REQUEST,
                     "smuggling",
@@ -871,13 +998,15 @@ pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Re
             let io = TokioIo::new(stream);
             let svc = service_fn(move |req| {
                 let state = state.clone();
-                async move { handle_request(req, client, state, None).await }
+                async move { handle_request_with_tls(req, client, state, false, None).await }
             });
-            let serve = http1::Builder::new().serve_connection(io, svc);
-            match tokio::time::timeout(idle, serve).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(error = %e, %peer, "connection closed"),
-                Err(_) => tracing::debug!(%peer, "connection idle/request timeout"),
+            let res = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(idle)
+                .serve_connection(io, svc)
+                .await;
+            if let Err(e) = res {
+                tracing::debug!(error = %e, %peer, "connection closed");
             }
         });
     }
@@ -885,7 +1014,7 @@ pub async fn serve_http(listener: TcpListener, state: ProxyState) -> std::io::Re
 
 #[cfg(test)]
 mod smuggling_tests {
-    use super::raw_http_headers_smuggling;
+    use super::{path_has_traversal, raw_http_headers_smuggling};
 
     #[test]
     fn detects_cl_te() {
@@ -894,9 +1023,32 @@ mod smuggling_tests {
     }
 
     #[test]
+    fn detects_conflicting_duplicate_cl() {
+        let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nContent-Length: 9\r\n\r\n";
+        assert!(raw_http_headers_smuggling(raw));
+    }
+
+    #[test]
+    fn detects_obfuscated_space_before_colon() {
+        let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length : 4\r\n\r\n";
+        assert!(raw_http_headers_smuggling(raw));
+    }
+
+    #[test]
     fn allows_cl_only() {
         let raw = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n";
         assert!(!raw_http_headers_smuggling(raw));
+    }
+
+    #[test]
+    fn detects_encoded_path_traversal() {
+        assert!(path_has_traversal("/a/../b"));
+        assert!(path_has_traversal("/%2e%2e/etc/passwd"));
+        assert!(path_has_traversal("/%2E./secret"));
+        assert!(path_has_traversal("/a%2fb"));
+        assert!(path_has_traversal("/a%5cb"));
+        assert!(path_has_traversal("/a%00b"));
+        assert!(!path_has_traversal("/api/v1/items.json"));
     }
 }
 
@@ -909,6 +1061,9 @@ mod host_tests {
     fn hostname_only_strips_port() {
         assert_eq!(hostname_only("sedat-lab.ppc.at:8443"), "sedat-lab.ppc.at");
         assert_eq!(hostname_only("sedat-lab.ppc.at"), "sedat-lab.ppc.at");
+        assert_eq!(hostname_only("[::1]:8443"), "[::1]");
+        assert_eq!(hostname_only("[::1]"), "[::1]");
+        assert_eq!(hostname_only("::1"), "::1");
     }
 
     #[test]

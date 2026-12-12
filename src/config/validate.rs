@@ -13,7 +13,7 @@
 // limitations under the License.
 //! Regex and semantic validation for client-visible config fields.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -62,6 +62,26 @@ fn listen_re() -> &'static Regex {
 fn email_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").expect("email regex"))
+}
+
+fn valid_acme_domain(d: &str) -> bool {
+    if let Some(bare) = d.strip_prefix("*.") {
+        bare.contains('.') && host_re().is_match(bare)
+    } else {
+        host_re().is_match(d)
+    }
+}
+
+fn valid_loopback_socket_addr(addr: &str) -> bool {
+    if let Ok(sa) = SocketAddr::from_str(addr) {
+        return sa.ip().is_loopback();
+    }
+    if let Some((host, port)) = addr.rsplit_once(':') {
+        if host.eq_ignore_ascii_case("localhost") && port.parse::<u16>().is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn find_line(text: &str, needle: &str) -> usize {
@@ -255,10 +275,10 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     format!("invalid metrics_listen address `{addr}`"),
                 ));
             }
-            if !is_loopback_listen(addr) {
+            if !valid_loopback_socket_addr(addr) {
                 return Err(err(
                     find_line(source, addr),
-                    format!("metrics_listen must be loopback only (127.0.0.1 / ::1), got `{addr}`"),
+                    format!("metrics_listen must be loopback only (127.0.0.1 / [::1]:port / localhost:port), got `{addr}`"),
                 ));
             }
         }
@@ -301,7 +321,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
             ));
         }
         for d in &cfg.acme.domains {
-            if !host_re().is_match(d) {
+            if !valid_acme_domain(d) {
                 return Err(err(
                     find_line(source, d),
                     format!("invalid acme domain `{d}`"),
@@ -373,24 +393,22 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
         }
     }
 
-    if cfg.tls.enabled
-        && !cfg.acme.enabled
-        && (cfg
-            .tls
-            .cert_path
-            .as_ref()
-            .map(|s| s.is_empty())
-            .unwrap_or(true)
-            || cfg
-                .tls
-                .key_path
-                .as_ref()
-                .map(|s| s.is_empty())
-                .unwrap_or(true))
-    {
+    // Both cert_path and key_path unset is allowed (boots with bundled/self-signed
+    // TLS or ACME); setting only one half of the pair is rejected fail-closed.
+    let has_cert = cfg
+        .tls
+        .cert_path
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_key = cfg
+        .tls
+        .key_path
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if has_cert != has_key {
         return Err(err(
             find_line(source, "[tls]"),
-            "tls.enabled without ACME requires cert_path and key_path",
+            "tls.cert_path and tls.key_path must both be set or both empty",
         ));
     }
 
@@ -472,10 +490,15 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ),
                 ));
             }
-            if !p.upstream_health_path.is_empty() && !p.upstream_health_path.starts_with('/') {
+            if !p.upstream_health_path.is_empty()
+                && (!p.upstream_health_path.starts_with('/')
+                    || p.upstream_health_path
+                        .bytes()
+                        .any(|b| b <= 0x20 || b >= 0x7f))
+            {
                 return Err(err(
                     find_line(source, &p.upstream_health_path),
-                    "upstream_health_path must be empty or start with `/`",
+                    "upstream_health_path must be empty or start with `/` using visible ASCII without whitespace/CR/LF",
                 ));
             }
             if p.retry_methods.len() > 16 {
@@ -741,22 +764,6 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
     Ok(())
 }
 
-/// True if listen address host is loopback (IPv4 127/8 or IPv6 ::1 / localhost).
-fn is_loopback_listen(addr: &str) -> bool {
-    let host = if let Some(h) = addr.rsplit_once(':') {
-        // Handle [ipv6]:port
-        let raw = h.0;
-        raw.trim_start_matches('[').trim_end_matches(']')
-    } else {
-        addr
-    };
-    match IpAddr::from_str(host) {
-        Ok(IpAddr::V4(v4)) => v4.is_loopback(),
-        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
-        Err(_) => host.eq_ignore_ascii_case("localhost"),
-    }
-}
-
 /// True if `s` is a valid IP/CIDR or hostname token for allowlists / pins.
 #[must_use]
 pub fn is_allowlist_entry(s: &str) -> bool {
@@ -802,7 +809,7 @@ pub fn canonical_ip(ip: IpAddr) -> IpAddr {
 pub fn ip_in_allowlist(ip: IpAddr, list: &[String]) -> bool {
     let ip = canonical_ip(ip);
     list.iter().any(|c| match parse_cidr(c) {
-        Ok((net, prefix)) => ip_in_cidr(ip, canonical_ip(net), prefix),
+        Ok((net, prefix)) => ip_in_cidr(ip, net, prefix),
         Err(_) => false,
     })
 }
@@ -830,31 +837,46 @@ pub fn client_net_allowed(ip: IpAddr, allowlist: &[String], denylist: &[String])
     ip_in_allowlist(ip, allowlist)
 }
 
+fn ipv4_in_cidr(ip: Ipv4Addr, net: Ipv4Addr, prefix: u8) -> bool {
+    let p = prefix.min(32);
+    let mask = if p == 0 { 0 } else { u32::MAX << (32 - p) };
+    (u32::from(ip) & mask) == (u32::from(net) & mask)
+}
+
+fn ipv6_in_cidr(ip: Ipv6Addr, net: Ipv6Addr, prefix: u8) -> bool {
+    let p = prefix.min(128);
+    let mask = if p == 0 { 0 } else { u128::MAX << (128 - p) };
+    (u128::from(ip) & mask) == (u128::from(net) & mask)
+}
+
 /// True if `ip` lies in `net`/`prefix`.
 #[must_use]
 pub fn ip_in_cidr(ip: IpAddr, net: IpAddr, prefix: u8) -> bool {
-    let ip = canonical_ip(ip);
-    let net = canonical_ip(net);
-    match (ip, net) {
-        (IpAddr::V4(ip), IpAddr::V4(net)) => {
-            let mask = if prefix == 0 {
-                0
-            } else {
-                u32::MAX << (32 - prefix)
-            };
-            (u32::from(ip) & mask) == (u32::from(net) & mask)
+    match net {
+        IpAddr::V4(net_v4) => match canonical_ip(ip) {
+            IpAddr::V4(ip_v4) => ipv4_in_cidr(ip_v4, net_v4, prefix),
+            IpAddr::V6(_) => false,
+        },
+        IpAddr::V6(net_v6) => {
+            if let Some(net_v4) = net_v6.to_ipv4_mapped() {
+                if prefix >= 96 {
+                    let p4 = (prefix - 96).min(32);
+                    return match canonical_ip(ip) {
+                        IpAddr::V4(ip_v4) => ipv4_in_cidr(ip_v4, net_v4, p4),
+                        IpAddr::V6(_) => false,
+                    };
+                }
+                let ip_v6 = match ip {
+                    IpAddr::V6(v6) => v6,
+                    IpAddr::V4(v4) => v4.to_ipv6_mapped(),
+                };
+                return ipv6_in_cidr(ip_v6, net_v6, prefix);
+            }
+            match canonical_ip(ip) {
+                IpAddr::V6(ip_v6) => ipv6_in_cidr(ip_v6, net_v6, prefix),
+                IpAddr::V4(_) => false,
+            }
         }
-        (IpAddr::V6(ip), IpAddr::V6(net)) => {
-            let ip = u128::from(ip);
-            let net = u128::from(net);
-            let mask = if prefix == 0 {
-                0
-            } else {
-                u128::MAX << (128 - prefix)
-            };
-            (ip & mask) == (net & mask)
-        }
-        _ => false,
     }
 }
 
@@ -900,6 +922,72 @@ upstream = "http://127.0.0.1:9080"
         let ip: IpAddr = "10.1.2.3".parse().unwrap();
         assert!(ip_in_allowlist(ip, &["10.0.0.0/8".into()]));
         assert!(!ip_in_allowlist(ip, &["192.168.0.0/16".into()]));
+    }
+
+    #[test]
+    fn cidr_v4_mapped_v6_no_panic() {
+        let ip: IpAddr = "10.1.2.3".parse().unwrap();
+        let mapped: IpAddr = "::ffff:10.1.2.3".parse().unwrap();
+        assert!(ip_in_allowlist(ip, &["::ffff:10.0.0.0/104".into()]));
+        assert!(ip_in_allowlist(mapped, &["::ffff:10.0.0.0/104".into()]));
+        assert!(ip_in_allowlist(ip, &["::ffff:10.1.2.3/128".into()]));
+        assert!(!ip_in_allowlist(ip, &["::ffff:192.168.0.0/112".into()]));
+        assert!(ip_in_allowlist(ip, &["::ffff:10.0.0.0/80".into()]));
+        assert!(!ip_in_allowlist(ip, &["::/0".into()]));
+        assert!(ip_in_allowlist(
+            "2001:db8::1".parse().unwrap(),
+            &["::/0".into()]
+        ));
+    }
+
+    #[test]
+    fn accepts_wildcard_acme_domain() {
+        let toml = r#"
+schema_version = 1
+[acme]
+enabled = true
+directory = "staging"
+domains = ["example.com", "*.example.com"]
+dns_provider = "file"
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+"#;
+        parse_toml(toml).expect("wildcard ACME domain should validate");
+    }
+
+    #[test]
+    fn rejects_partial_tls_cert_without_key() {
+        let toml = r#"
+schema_version = 1
+[tls]
+enabled = true
+cert_path = "/etc/sedat/cert.pem"
+[[routes.hosts]]
+host = "localhost"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(err.to_string().contains("cert_path"), "{err}");
+    }
+
+    #[test]
+    fn rejects_health_path_with_crlf() {
+        let toml = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "localhost"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+upstream_health_path = "/health HTTP/1.1\r\nX-Inject: 1"
+"#;
+        let err = parse_toml(toml).unwrap_err();
+        assert!(err.to_string().contains("upstream_health_path"), "{err}");
     }
 
     #[test]

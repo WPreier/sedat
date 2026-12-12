@@ -13,11 +13,17 @@
 // limitations under the License.
 //! rustls TLS termination with cert hot-swap.
 
+use std::convert::Infallible;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
+use bytes::Bytes;
+use hyper::server::conn::{http1, http2};
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::ServerConfig;
@@ -26,8 +32,18 @@ use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 use tracing::{info, warn};
 
-// The provider and its KEX policy are immutable for this process.
-static INSTALL_CRYPTO: OnceLock<Result<bool, String>> = OnceLock::new();
+use crate::config::SedatConfig;
+use crate::limits::ConnectionGuard;
+use crate::proxy::{
+    accept_with_inbound_proxy_placement, apply_inbound_after_tls, handle_request_with_tls,
+    hostname_only, PrefixedIo, ProxyState,
+};
+
+// The server KEX policy is immutable for this process once configured.
+// The process-wide default provider always keeps standard aws-lc-rs so outbound
+// ACME and HTTPS upstream clients remain interoperable even when `require_pq_kex = true`.
+static REQUIRE_PQ_KEX: OnceLock<Result<bool, String>> = OnceLock::new();
+static DEFAULT_PROVIDER_INIT: OnceLock<()> = OnceLock::new();
 
 fn crypto_provider(require_pq_kex: bool) -> Result<rustls::crypto::CryptoProvider, String> {
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
@@ -49,16 +65,24 @@ fn crypto_provider(require_pq_kex: bool) -> Result<rustls::crypto::CryptoProvide
     Ok(provider)
 }
 
-fn install_crypto_provider(require_pq_kex: bool) -> Result<bool, String> {
-    crypto_provider(require_pq_kex)?
-        .install_default()
-        .map_err(|_| "a different process-wide TLS provider was installed first".to_string())?;
+fn ensure_default_provider_installed() {
+    DEFAULT_PROVIDER_INIT.get_or_init(|| {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
+    });
+}
+
+fn init_kex_policy(require_pq_kex: bool) -> Result<bool, String> {
+    ensure_default_provider_installed();
+    // Validate the requested provider can be constructed.
+    let _ = crypto_provider(require_pq_kex)?;
     Ok(require_pq_kex)
 }
 
-/// Configure the provider before any TLS work. Conflicts fail closed.
+/// Configure the inbound TLS KEX policy before any TLS work. Conflicts fail closed.
 pub fn configure_crypto_provider(require_pq_kex: bool) -> io::Result<()> {
-    match INSTALL_CRYPTO.get_or_init(|| install_crypto_provider(require_pq_kex)) {
+    match REQUIRE_PQ_KEX.get_or_init(|| init_kex_policy(require_pq_kex)) {
         Ok(actual) if *actual == require_pq_kex => Ok(()),
         Ok(_) => Err(io::Error::other(
             "TLS key-exchange policy requires a process restart",
@@ -67,17 +91,15 @@ pub fn configure_crypto_provider(require_pq_kex: bool) -> io::Result<()> {
     }
 }
 
-/// Report the process's installed KEX policy, if initialized.
+/// Report the process's configured KEX policy, if initialized.
 #[must_use]
 pub fn configured_pq_kex() -> Option<bool> {
-    INSTALL_CRYPTO.get().and_then(|r| r.as_ref().ok()).copied()
+    REQUIRE_PQ_KEX.get().and_then(|r| r.as_ref().ok()).copied()
 }
 
-/// Ensure the provider exists for library users; never overwrite a configured policy.
+/// Ensure a default provider exists for library/client users without locking server KEX policy.
 pub fn ensure_crypto_provider() {
-    if let Err(error) = INSTALL_CRYPTO.get_or_init(|| install_crypto_provider(false)) {
-        panic!("TLS provider initialization failed: {error}");
-    }
+    ensure_default_provider_installed();
 }
 
 /// Capability only: does the installed provider include the exact hybrid group?
@@ -90,17 +112,6 @@ pub fn offers_hybrid_pq_kx() -> bool {
             .any(|g| g.name() == rustls::NamedGroup::X25519MLKEM768)
     })
 }
-
-use crate::config::SedatConfig;
-use crate::limits::ConnectionGuard;
-use crate::proxy::{
-    accept_with_inbound_proxy_placement, apply_inbound_after_tls, handle_request, PrefixedIo,
-    ProxyState,
-};
-
-use hyper::server::conn::{http1, http2};
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
 
 /// Hot-swappable TLS acceptor. One snapshot is shared by TCP and QUIC.
 #[derive(Clone)]
@@ -115,7 +126,7 @@ impl TlsState {
         Self { config }
     }
 
-    /// Replace the TLS snapshot and notify all connection handlers.
+    /// Replace the TLS snapshot and notify subscribers.
     pub fn swap(&self, server: ServerConfig) {
         let _ = self.config.send_replace(Arc::new(server));
     }
@@ -176,7 +187,7 @@ pub fn read_pem_file(path: &Path, what: &str) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Load PEM cert + key into a rustls ServerConfig (TLS 1.2/1.3, ALPN h2/http1.1).
+/// Load PEM cert + key into a rustls ServerConfig (TLS 1.2/1.3 or TLS 1.3-only PQ, ALPN h2/http1.1).
 pub fn load_server_config(cert_path: &Path, key_path: &Path) -> io::Result<ServerConfig> {
     let cert_pem = read_pem_file(cert_path, "TLS certificate file")?;
     let key_pem = read_pem_file(key_path, "TLS private key file")?;
@@ -222,7 +233,16 @@ fn build_server_config(
     key: PrivateKeyDer<'static>,
 ) -> io::Result<ServerConfig> {
     ensure_crypto_provider();
-    let mut cfg = ServerConfig::builder()
+    let require_pq = configured_pq_kex().unwrap_or(false);
+    let provider = Arc::new(crypto_provider(require_pq).map_err(io::Error::other)?);
+    let builder = ServerConfig::builder_with_provider(provider);
+    let builder = if require_pq {
+        builder.with_protocol_versions(&[&rustls::version::TLS13])
+    } else {
+        builder.with_safe_default_protocol_versions()
+    }
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut cfg = builder
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -247,7 +267,14 @@ pub async fn serve_https(
 ) -> io::Result<()> {
     info!(addr = %listener.local_addr()?, "HTTPS listener ready");
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(error = %e, "HTTPS accept error; backing off briefly");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
         let state = state.clone();
         let tls = tls.clone();
         let Some(_slot) = ConnectionGuard::acquire(state.limiter.clone()) else {
@@ -258,17 +285,21 @@ pub async fn serve_https(
             let _slot = _slot;
             let cfg = state.config.load();
             let pp = cfg.proxy_protocol.clone();
-            let accepted = match accept_with_inbound_proxy_placement(
-                stream,
-                peer,
-                pp.inbound_enabled,
-                &pp.inbound_allowlist,
-                &pp.inbound_placement,
+            let idle = state.limiter.idle_timeout().max(Duration::from_secs(1));
+            let accepted = match tokio::time::timeout(
+                idle,
+                accept_with_inbound_proxy_placement(
+                    stream,
+                    peer,
+                    pp.inbound_enabled,
+                    &pp.inbound_allowlist,
+                    &pp.inbound_placement,
+                ),
             )
             .await
             {
-                Ok(Ok(v)) => v,
-                Ok(Err(reason)) => {
+                Ok(Ok(Ok(v))) => v,
+                Ok(Ok(Err(reason))) => {
                     warn!(
                         %peer,
                         reason = reason.as_str(),
@@ -279,146 +310,231 @@ pub async fn serve_https(
                         .emit_proxy_reject(&peer.to_string(), reason.as_str(), "plaintext");
                     return;
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     tracing::debug!(error = %e, %peer, "inbound PROXY probe failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::debug!(%peer, "inbound PROXY probe timed out");
                     return;
                 }
             };
             let (stream, client_before_tls) = accepted;
-            let idle = state.limiter.request_timeout();
-            let mut rotation = tls.subscribe();
-            let acceptor = TlsAcceptor::from(Arc::clone(&rotation.borrow_and_update()));
-            let connection = async move {
-                let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await
-                {
-                    Ok(Ok(s)) => s,
-                    Ok(Err(e)) => {
-                        tracing::debug!(error = %e, %peer, "TLS handshake failed");
-                        return;
-                    }
-                    Err(_) => {
-                        tracing::debug!(%peer, "TLS handshake timed out");
-                        return;
-                    }
-                };
-                // PP2-over-TLS: parse PROXY on the decrypted stream after handshake.
-                let after = match apply_inbound_after_tls(
+            let acceptor = tls.acceptor();
+            let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => {
+                    tracing::debug!(error = %e, %peer, "TLS handshake failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::debug!(%peer, "TLS handshake timed out");
+                    return;
+                }
+            };
+            // PP2-over-TLS: parse PROXY on the decrypted stream after handshake.
+            let after = match tokio::time::timeout(
+                idle,
+                apply_inbound_after_tls(
                     &mut tls_stream,
                     peer,
                     pp.inbound_enabled,
                     &pp.inbound_allowlist,
                     &pp.inbound_placement,
-                )
-                .await
-                {
-                    Ok(Ok(v)) => v,
-                    Ok(Err(reason)) => {
-                        warn!(
-                            %peer,
-                            reason = reason.as_str(),
-                            "rejected inbound PROXY after TLS"
-                        );
-                        state.audit.emit_proxy_reject(
-                            &peer.to_string(),
-                            reason.as_str(),
-                            "after_tls",
-                        );
-                        return;
-                    }
-                    Err(e) => {
-                        tracing::debug!(error = %e, %peer, "post-TLS PROXY probe failed");
-                        return;
-                    }
-                };
-                // after_tls: trust post-handshake PROXY rewrite; otherwise keep pre-TLS client.
-                let client = if pp.inbound_placement == "after_tls" && pp.inbound_enabled {
-                    after.0
-                } else {
-                    client_before_tls
-                };
-                let leftover = after.1;
-                let (_, server_conn) = tls_stream.get_ref();
-                let sni = server_conn.server_name().map(|s| s.to_string());
-                let alpn = server_conn
-                    .alpn_protocol()
-                    .map(|p| String::from_utf8_lossy(p).into_owned());
-                let io = TokioIo::new(PrefixedIo::new(tls_stream, leftover));
-                let svc = service_fn(move |req| {
-                    let state = state.clone();
-                    let sni = sni.clone();
-                    async move { handle_request(req, client, state, sni).await }
-                });
-                let serve = async {
-                    if alpn.as_deref() == Some("h2") {
-                        http2::Builder::new(TokioExecutor::new())
-                            .serve_connection(io, svc)
-                            .await
-                            .map_err(io::Error::other)
-                    } else {
-                        http1::Builder::new()
-                            .serve_connection(io, svc)
-                            .await
-                            .map_err(io::Error::other)
-                    }
-                };
-                match tokio::time::timeout(idle, serve).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::debug!(error = %e, %peer, "HTTPS connection closed"),
-                    Err(_) => tracing::debug!(%peer, "HTTPS connection idle/request timeout"),
+                ),
+            )
+            .await
+            {
+                Ok(Ok(Ok(v))) => v,
+                Ok(Ok(Err(reason))) => {
+                    warn!(
+                        %peer,
+                        reason = reason.as_str(),
+                        "rejected inbound PROXY after TLS"
+                    );
+                    state
+                        .audit
+                        .emit_proxy_reject(&peer.to_string(), reason.as_str(), "after_tls");
+                    return;
+                }
+                Ok(Err(e)) => {
+                    tracing::debug!(error = %e, %peer, "post-TLS PROXY probe failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::debug!(%peer, "post-TLS PROXY probe timed out");
+                    return;
                 }
             };
-            tokio::select! {
-                biased;
-                _ = rotation.changed() => {
-                    tracing::debug!(%peer, "TLS snapshot changed; closing connection");
-                }
-                _ = connection => {}
+            // after_tls: trust post-handshake PROXY rewrite; otherwise keep pre-TLS client.
+            let client = if pp.inbound_placement == "after_tls" && pp.inbound_enabled {
+                after.0
+            } else {
+                client_before_tls
+            };
+            let leftover = after.1;
+            let (_, server_conn) = tls_stream.get_ref();
+            let sni = server_conn.server_name().map(|s| s.to_string());
+            let alpn = server_conn
+                .alpn_protocol()
+                .map(|p| String::from_utf8_lossy(p).into_owned());
+            let io = TokioIo::new(PrefixedIo::new(tls_stream, leftover));
+            let svc = service_fn(move |req| {
+                let state = state.clone();
+                let sni = sni.clone();
+                async move { handle_request_with_tls(req, client, state, true, sni).await }
+            });
+            let res = if alpn.as_deref() == Some("h2") {
+                http2::Builder::new(TokioExecutor::new())
+                    .timer(TokioTimer::new())
+                    .keep_alive_interval(Some(Duration::from_secs(30)))
+                    .keep_alive_timeout(idle.min(Duration::from_secs(30)))
+                    .serve_connection(io, svc)
+                    .await
+                    .map_err(io::Error::other)
+            } else {
+                http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(idle)
+                    .serve_connection(io, svc)
+                    .await
+                    .map_err(io::Error::other)
+            };
+            if let Err(e) = res {
+                tracing::debug!(error = %e, %peer, "HTTPS connection closed");
             }
         });
     }
 }
 
-/// Optional HTTP→HTTPS redirect listener.
-pub async fn serve_redirect(listener: TcpListener, https_port: u16) -> io::Result<()> {
+fn build_redirect_response(
+    req: &hyper::Request<hyper::body::Incoming>,
+    https_port: u16,
+    state: Option<&ProxyState>,
+) -> hyper::Response<http_body_util::Full<Bytes>> {
     use http_body_util::Full;
-    use hyper::Response;
-    use hyper::StatusCode;
+    use hyper::{Response, StatusCode};
 
+    let raw_host = req
+        .headers()
+        .get(hyper::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let host_only = hostname_only(raw_host);
+    if host_only.is_empty()
+        || host_only
+            .bytes()
+            .any(|b| b <= 0x20 || b == b'/' || b == b'\\')
+    {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Full::new(Bytes::from_static(b"Bad Request")))
+            .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())));
+    }
+    if let Some(st) = state {
+        let cfg = st.config.load();
+        let known = cfg
+            .routes
+            .hosts
+            .iter()
+            .any(|h| h.host.eq_ignore_ascii_case(host_only));
+        if !known {
+            return Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Full::new(Bytes::from_static(b"Not Found")))
+                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())));
+        }
+    }
+    let path = req
+        .uri()
+        .path_and_query()
+        .map(|p| p.as_str())
+        .filter(|p| p.starts_with('/') && !p.starts_with("//"))
+        .unwrap_or("/");
+    let loc = if https_port == 443 {
+        format!("https://{host_only}{path}")
+    } else {
+        format!("https://{host_only}:{https_port}{path}")
+    };
+    match Response::builder()
+        .status(StatusCode::PERMANENT_REDIRECT)
+        .header(hyper::header::LOCATION, loc)
+        .body(Full::new(Bytes::new()))
+    {
+        Ok(resp) => resp,
+        Err(_) => Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .body(Full::new(Bytes::from_static(b"Bad Request")))
+            .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))),
+    }
+}
+
+/// Optional HTTP→HTTPS redirect listener (standalone helper without route allowlist).
+pub async fn serve_redirect(listener: TcpListener, https_port: u16) -> io::Result<()> {
+    serve_redirect_inner(listener, https_port, None).await
+}
+
+/// Optional HTTP→HTTPS redirect listener with connection cap and configured-host check.
+pub async fn serve_redirect_with_state(
+    listener: TcpListener,
+    https_port: u16,
+    state: ProxyState,
+) -> io::Result<()> {
+    serve_redirect_inner(listener, https_port, Some(state)).await
+}
+
+async fn serve_redirect_inner(
+    listener: TcpListener,
+    https_port: u16,
+    state: Option<ProxyState>,
+) -> io::Result<()> {
     info!(addr = %listener.local_addr()?, "HTTP redirect listener ready");
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(error = %e, "HTTP redirect accept error; backing off briefly");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let slot = match &state {
+            Some(st) => match ConnectionGuard::acquire(st.limiter.clone()) {
+                Some(g) => Some(g),
+                None => {
+                    warn!(%peer, "connection limit reached (redirect)");
+                    continue;
+                }
+            },
+            None => None,
+        };
+        let idle = state
+            .as_ref()
+            .map(|st| st.limiter.idle_timeout().max(Duration::from_secs(1)))
+            .unwrap_or(Duration::from_secs(15));
+        let state = state.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             let io = TokioIo::new(stream);
-            let svc = service_fn(
-                move |req: hyper::Request<hyper::body::Incoming>| async move {
-                    let host = req
-                        .headers()
-                        .get(hyper::header::HOST)
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or("localhost");
-                    let host_only = host.split(':').next().unwrap_or(host);
-                    let path = req
-                        .uri()
-                        .path_and_query()
-                        .map(|p| p.as_str())
-                        .unwrap_or("/");
-                    let loc = format!("https://{host_only}:{https_port}{path}");
-                    let resp = Response::builder()
-                        .status(StatusCode::PERMANENT_REDIRECT)
-                        .header(hyper::header::LOCATION, loc)
-                        .body(Full::new(Bytes::from_static(b"")))
-                        .unwrap();
-                    Ok::<_, Infallible>(resp)
-                },
-            );
-            let _ = http1::Builder::new().serve_connection(io, svc).await;
+            let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                let state = state.clone();
+                async move {
+                    Ok::<_, Infallible>(build_redirect_response(&req, https_port, state.as_ref()))
+                }
+            });
+            let _ = tokio::time::timeout(
+                idle,
+                http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(idle)
+                    .serve_connection(io, svc),
+            )
+            .await;
             let _ = peer;
         });
     }
 }
-
-use bytes::Bytes;
-use std::convert::Infallible;
 
 /// Resolve TLS material from config (static files or self-signed fallback for tests).
 pub fn resolve_tls_config(cfg: &SedatConfig) -> io::Result<Option<TlsState>> {

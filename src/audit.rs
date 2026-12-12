@@ -49,14 +49,16 @@ pub const PROXY_DENY_REASONS: &[&str] = &[
     "missing_host",
     "sni_host_mismatch",
     "unknown_host_or_path",
+    "client_net_deny",
     "body_too_large",
     "upstream_ip_pin",
     "upstream_all_down",
+    "upstream_timeout",
     "upstream_error",
     "other",
 ];
 
-const PROXY_DENY_REASON_COUNT: usize = 15;
+const PROXY_DENY_REASON_COUNT: usize = 17;
 
 const _: () = assert!(PROXY_DENY_REASONS.len() == PROXY_DENY_REASON_COUNT);
 
@@ -342,6 +344,8 @@ impl AuditSink {
         path: Option<&str>,
     ) {
         self.record_proxy_deny(reason);
+        let host = host.map(|h| cap_audit_field(h, 256));
+        let path = path.map(|p| cap_audit_field(p, 512));
         self.emit(json!({
             "event": "proxy_deny",
             "reason": reason,
@@ -481,8 +485,26 @@ fn rfc3339_now() -> String {
     jiff::Timestamp::now().to_string()
 }
 
+fn cap_audit_field(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn open_append(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).append(true).open(path)
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o640);
+    }
+    opts.open(path)
 }
 
 /// Prefer birth time when available; else modified-at-open; else now.

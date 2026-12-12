@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Copyright 2026 Wolfgang Preier
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -11,7 +12,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#!/usr/bin/env bash
 # Run only in the authorized, isolated CA/DNS laboratory.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

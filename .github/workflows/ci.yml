@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "release/**"]
   pull_request:
     branches: [main, master]
 
@@ -30,6 +30,8 @@ jobs:
         run: cargo test
       - name: HTTP/3 clippy
         run: cargo clippy --features http3 --all-targets -- -D warnings
+      - name: HTTP/3 lib tests
+        run: cargo test --features http3 --lib
       - name: HTTP/3 attack corpus
         run: cargo test --features http3 --test h3_attack_corpus
       - name: HTTP/3 request proxy smoke

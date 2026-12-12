@@ -73,7 +73,7 @@ Siehe [OPERATIONS.md](OPERATIONS.md) „Attack bans“ und Config
 Angriff). Entsperren: TTL (`ban_duration_secs`) automatisch, oder manuell
 `unban <ip>` am Admin-Socket (propagiert über Ban-Share).
 
-## Praxis: zwei Prozesse auf `kmbhelp`
+## Praxis: zwei Prozesse auf `edge-01`
 
 Stand Host: **nginx** hält **80/443**; die kanonische SeDat-Hauptinstanz läuft
 daher auf Ausweichports (aktuell HTTP **`:81`**, TLS in Config **`:444`**).
@@ -92,7 +92,7 @@ Beide: `state_dir` getrennt, **gemeinsam** `ban_share_path = "/var/lib/sedat/sha
 ### Einmalig / Update auf dem Host
 
 ```bash
-ssh root@kmbhelp   # bzw. root@192.168.36.55
+ssh root@edge-01.example.com   # bzw. root@192.0.2.10
 cd /opt/sedat
 git fetch origin && git checkout main && git pull --ff-only origin main
 
@@ -148,7 +148,7 @@ http_redirect_listen = "127.0.0.1:8082"
 state_dir = "/var/lib/sedat/lab"
 admin_socket = "/run/sedat/lab.sock"
 metrics_listen = "127.0.0.1:9091"
-# user/group: wie Hauptinstanz (auf kmbhelp oft auskommentiert)
+# user/group: wie Hauptinstanz (auf edge-01 oft auskommentiert)
 
 [limits]
 ban_on_attack_strikes = 1
@@ -171,7 +171,7 @@ echo status | socat - UNIX-CONNECT:/run/sedat/lab.sock
 Prometheus: zwei Scrape-Targets `127.0.0.1:9090` und `:9091` mit Label
 `sedat_instance="main"` bzw. `"lab"`.
 
-### Hinweise kmbhelp
+### Hinweise `edge-01`
 
 - **80/443 bleiben bei nginx**, bis SeDat sie übernimmt — dann Hauptinstanz
   auf `0.0.0.0:80` / `:443` umstellen und nginx-vHost abschalten.

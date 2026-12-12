@@ -48,7 +48,7 @@ Wenn du später doch von außen testen willst, brauchst du eine erreichbare Adre
 Öffne PowerShell:
 
 ```powershell
-cd "C:\Users\Preier.PPC\Meine Ablage\SeDat\sedat\examples\lab_ppc_at"
+cd "<repo>\examples\lab_ppc_at"
 
 if (-not (Test-Path vendor\seda\.git)) {
   git clone --depth 1 https://github.com/WPreier/seda.git vendor\seda
@@ -88,7 +88,7 @@ Für reines Zertifikat + lokalen Test ist dieser A-Record **nicht** nötig.
 ### Schritt 4 – Stack starten
 
 ```powershell
-cd "C:\Users\Preier.PPC\Meine Ablage\SeDat\sedat\examples\lab_ppc_at"
+cd "<repo>\examples\lab_ppc_at"
 docker compose up --build -d
 docker compose ps
 ```
@@ -109,7 +109,7 @@ Wenn du später echte 80/443 freibekommst, in `docker-compose.yml` wieder `"80:8
 In einem **zweiten** PowerShell-Fenster:
 
 ```powershell
-cd "C:\Users\Preier.PPC\Meine Ablage\SeDat\sedat\examples\lab_ppc_at"
+cd "<repo>\examples\lab_ppc_at"
 Get-Content .\state\acme-dns-challenge.txt -Wait -ErrorAction SilentlyContinue
 ```
 

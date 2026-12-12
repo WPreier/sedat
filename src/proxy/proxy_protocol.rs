@@ -26,6 +26,9 @@ use crate::config::ip_in_allowlist;
 /// PROXY v2 signature.
 pub const PROXY_V2_SIG: &[u8; 12] = b"\r\n\r\n\0\r\nQUIT\n";
 
+/// Maximum PROXY v2 payload length (addresses + TLVs) accepted before rejecting.
+const MAX_PROXY_V2_PAYLOAD: usize = 4096;
+
 /// Whether an inbound PROXY frame from `peer` may be trusted.
 ///
 /// Default policy: inbound PROXY is off; when enabled, peer must match allowlist CIDRs.
@@ -61,18 +64,25 @@ impl ProxyVersion {
 
 /// Encode PROXY v1 header line (including trailing CRLF).
 pub fn encode_proxy_v1(client: SocketAddr, server: SocketAddr) -> Vec<u8> {
-    let family = match client.ip() {
-        IpAddr::V4(_) => "TCP4",
-        IpAddr::V6(_) => "TCP6",
-    };
-    format!(
-        "PROXY {family} {} {} {} {}\r\n",
-        client.ip(),
-        server.ip(),
-        client.port(),
-        server.port()
-    )
-    .into_bytes()
+    match (client.ip(), server.ip()) {
+        (IpAddr::V4(_), IpAddr::V4(_)) => format!(
+            "PROXY TCP4 {} {} {} {}\r\n",
+            client.ip(),
+            server.ip(),
+            client.port(),
+            server.port()
+        )
+        .into_bytes(),
+        (IpAddr::V6(_), IpAddr::V6(_)) => format!(
+            "PROXY TCP6 {} {} {} {}\r\n",
+            client.ip(),
+            server.ip(),
+            client.port(),
+            server.port()
+        )
+        .into_bytes(),
+        _ => b"PROXY UNKNOWN\r\n".to_vec(),
+    }
 }
 
 /// Encode PROXY protocol v2 binary header (LOCAL/PROXY command for stream).
@@ -154,6 +164,12 @@ pub enum InboundProbe {
     Rejected(ProxyRejectReason),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProxyV1Parsed {
+    Client(SocketAddr, usize),
+    Unknown(usize),
+}
+
 fn looks_like_proxy_v1(buf: &[u8]) -> bool {
     buf.starts_with(b"PROXY ")
 }
@@ -162,21 +178,47 @@ fn looks_like_proxy_v2(buf: &[u8]) -> bool {
     buf.len() >= 12 && &buf[..12] == PROXY_V2_SIG.as_slice()
 }
 
-/// Parse PROXY v1 from a buffer that starts with `PROXY `; returns (client, bytes_consumed).
-fn parse_proxy_v1(buf: &[u8]) -> Option<(SocketAddr, usize)> {
+fn is_prefix_of_v1_or_v2(buf: &[u8]) -> bool {
+    let v1_prefix = buf.len() < 6 && b"PROXY ".starts_with(buf);
+    let v2_prefix = buf.len() < 12 && PROXY_V2_SIG.starts_with(buf);
+    v1_prefix || v2_prefix
+}
+
+/// Parse PROXY v1 from a buffer that starts with `PROXY `; returns client or UNKNOWN and bytes consumed.
+fn parse_proxy_v1_detail(buf: &[u8]) -> Option<ProxyV1Parsed> {
     let end = buf.windows(2).position(|w| w == b"\r\n")?;
     let line = std::str::from_utf8(&buf[..end]).ok()?;
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    // PROXY TCP4 cIP sIP cPort sPort
-    if parts.len() < 6 || parts[0] != "PROXY" {
+    let parts: Vec<&str> = line.split(' ').collect();
+    if parts.len() < 2 || parts[0] != "PROXY" {
         return None;
     }
     if parts[1] == "UNKNOWN" {
+        return Some(ProxyV1Parsed::Unknown(end + 2));
+    }
+    // PROXY TCP4|TCP6 cIP sIP cPort sPort
+    if parts.len() != 6 {
         return None;
     }
     let cip: IpAddr = parts[2].parse().ok()?;
+    let sip: IpAddr = parts[3].parse().ok()?;
+    let family_ok = matches!(
+        (parts[1], cip, sip),
+        ("TCP4", IpAddr::V4(_), IpAddr::V4(_)) | ("TCP6", IpAddr::V6(_), IpAddr::V6(_))
+    );
+    if !family_ok {
+        return None;
+    }
     let cport: u16 = parts[4].parse().ok()?;
-    Some((SocketAddr::new(cip, cport), end + 2))
+    let _sport: u16 = parts[5].parse().ok()?;
+    Some(ProxyV1Parsed::Client(SocketAddr::new(cip, cport), end + 2))
+}
+
+#[cfg(test)]
+fn parse_proxy_v1(buf: &[u8]) -> Option<(SocketAddr, usize)> {
+    match parse_proxy_v1_detail(buf) {
+        Some(ProxyV1Parsed::Client(addr, n)) => Some((addr, n)),
+        _ => None,
+    }
 }
 
 /// Parse PROXY v2 from a buffer that starts with the v2 signature.
@@ -185,15 +227,18 @@ fn parse_proxy_v2(buf: &[u8]) -> Option<(SocketAddr, usize)> {
         return None;
     }
     let ver_cmd = buf[12];
+    if (ver_cmd >> 4) != 2 {
+        return None;
+    }
     let fam = buf[13];
     let len = u16::from_be_bytes([buf[14], buf[15]]) as usize;
-    if buf.len() < 16 + len {
+    if len > MAX_PROXY_V2_PAYLOAD || buf.len() < 16 + len {
         return None;
     }
     let cmd = ver_cmd & 0x0f;
-    if cmd == 0 {
-        // LOCAL — keep peer; consume header
-        return None; // signal caller to treat as absent-after-consume via special path
+    if cmd != 1 {
+        // 0 = LOCAL handled by caller; >1 is invalid per spec.
+        return None;
     }
     let addr = &buf[16..16 + len];
     let client = match fam {
@@ -236,14 +281,36 @@ pub async fn probe_inbound_proxy_reader<R: AsyncRead + Unpin>(
     enabled: bool,
     allowlist: &[String],
 ) -> io::Result<InboundProbe> {
-    let mut buf = vec![0u8; 512];
-    let n = stream.read(&mut buf[..16]).await?;
-    if n == 0 {
-        return Ok(InboundProbe::Absent {
-            leftover: Vec::new(),
-        });
+    let mut buf = Vec::with_capacity(64);
+    let mut tmp = [0u8; 16];
+    loop {
+        let want = if buf.is_empty() {
+            16
+        } else {
+            (12usize.saturating_sub(buf.len())).max(1)
+        };
+        let n = stream.read(&mut tmp[..want]).await?;
+        if n == 0 {
+            if buf.is_empty() {
+                return Ok(InboundProbe::Absent {
+                    leftover: Vec::new(),
+                });
+            }
+            if buf.len() >= 4 && PROXY_V2_SIG.starts_with(&buf) {
+                if !inbound_proxy_trusted(peer.ip(), enabled, allowlist) {
+                    return Ok(InboundProbe::Rejected(
+                        ProxyRejectReason::UntrustedOrDisabled,
+                    ));
+                }
+                return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
+            }
+            return Ok(InboundProbe::Absent { leftover: buf });
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if looks_like_proxy_v1(&buf) || looks_like_proxy_v2(&buf) || !is_prefix_of_v1_or_v2(&buf) {
+            break;
+        }
     }
-    buf.truncate(n);
 
     if looks_like_proxy_v1(&buf) {
         if !inbound_proxy_trusted(peer.ip(), enabled, allowlist) {
@@ -262,41 +329,49 @@ pub async fn probe_inbound_proxy_reader<R: AsyncRead + Unpin>(
                 return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
             }
         }
-        return match parse_proxy_v1(&buf) {
-            Some((client, consumed)) => Ok(InboundProbe::Accepted {
+        return match parse_proxy_v1_detail(&buf) {
+            Some(ProxyV1Parsed::Client(client, consumed)) => Ok(InboundProbe::Accepted {
                 client,
+                leftover: buf[consumed..].to_vec(),
+            }),
+            Some(ProxyV1Parsed::Unknown(consumed)) => Ok(InboundProbe::Absent {
                 leftover: buf[consumed..].to_vec(),
             }),
             None => Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed)),
         };
     }
 
-    if looks_like_proxy_v2(&buf) || (n >= 12 && buf[..12.min(n)] == PROXY_V2_SIG[..12.min(n)]) {
+    if looks_like_proxy_v2(&buf) {
         while buf.len() < 16 {
             let mut b = [0u8; 1];
             let k = stream.read(&mut b).await?;
             if k == 0 {
-                if buf.starts_with(&PROXY_V2_SIG[..buf.len()]) && buf.len() >= 4 {
-                    if !inbound_proxy_trusted(peer.ip(), enabled, allowlist) {
-                        return Ok(InboundProbe::Rejected(
-                            ProxyRejectReason::UntrustedOrDisabled,
-                        ));
-                    }
-                    return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
+                if !inbound_proxy_trusted(peer.ip(), enabled, allowlist) {
+                    return Ok(InboundProbe::Rejected(
+                        ProxyRejectReason::UntrustedOrDisabled,
+                    ));
                 }
-                return Ok(InboundProbe::Absent { leftover: buf });
+                return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
             }
             buf.push(b[0]);
-        }
-        if &buf[..12] != PROXY_V2_SIG.as_slice() {
-            return Ok(InboundProbe::Absent { leftover: buf });
         }
         if !inbound_proxy_trusted(peer.ip(), enabled, allowlist) {
             return Ok(InboundProbe::Rejected(
                 ProxyRejectReason::UntrustedOrDisabled,
             ));
         }
+        let ver_cmd = buf[12];
+        if (ver_cmd >> 4) != 2 {
+            return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
+        }
+        let cmd = ver_cmd & 0x0f;
+        if cmd > 1 {
+            return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
+        }
         let len = u16::from_be_bytes([buf[14], buf[15]]) as usize;
+        if len > MAX_PROXY_V2_PAYLOAD {
+            return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
+        }
         while buf.len() < 16 + len {
             let mut b = [0u8; 1];
             let k = stream.read(&mut b).await?;
@@ -304,12 +379,7 @@ pub async fn probe_inbound_proxy_reader<R: AsyncRead + Unpin>(
                 return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
             }
             buf.push(b[0]);
-            if buf.len() > 16 + 216 {
-                return Ok(InboundProbe::Rejected(ProxyRejectReason::Malformed));
-            }
         }
-        let ver_cmd = buf[12];
-        let cmd = ver_cmd & 0x0f;
         if cmd == 0 {
             return Ok(InboundProbe::Absent {
                 leftover: buf[16 + len..].to_vec(),
@@ -499,6 +569,13 @@ mod tests {
     }
 
     #[test]
+    fn v1_mixed_family_emits_unknown() {
+        let c: SocketAddr = "1.2.3.4:12345".parse().unwrap();
+        let s: SocketAddr = "[::1]:443".parse().unwrap();
+        assert_eq!(encode_proxy_v1(c, s), b"PROXY UNKNOWN\r\n");
+    }
+
+    #[test]
     fn inbound_trust_default_deny() {
         let ip: IpAddr = "10.0.0.1".parse().unwrap();
         assert!(!inbound_proxy_trusted(ip, false, &["10.0.0.0/8".into()]));
@@ -540,6 +617,15 @@ mod tests {
     }
 
     #[test]
+    fn parse_v1_unknown_consumes_header() {
+        let raw = b"PROXY UNKNOWN\r\nGET / HTTP/1.1\r\n";
+        match parse_proxy_v1_detail(raw) {
+            Some(ProxyV1Parsed::Unknown(n)) => assert!(raw[n..].starts_with(b"GET /")),
+            other => panic!("expected Unknown, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn parse_v2_client() {
         let c: SocketAddr = "203.0.113.9:4444".parse().unwrap();
         let s: SocketAddr = "10.0.0.1:443".parse().unwrap();
@@ -548,5 +634,34 @@ mod tests {
         let (client, n) = parse_proxy_v2(&raw).unwrap();
         assert_eq!(client, c);
         assert!(raw[n..].starts_with(b"GET /"));
+    }
+
+    #[test]
+    fn parse_v2_rejects_bad_version_nibble() {
+        let c: SocketAddr = "203.0.113.9:4444".parse().unwrap();
+        let s: SocketAddr = "10.0.0.1:443".parse().unwrap();
+        let mut raw = encode_proxy_v2(c, s);
+        raw[12] = 0x31;
+        assert!(parse_proxy_v2(&raw).is_none());
+    }
+
+    #[tokio::test]
+    async fn fragmented_v1_from_untrusted_peer_is_rejected() {
+        use tokio::io::AsyncWriteExt;
+        let (mut client, mut server) = tokio::io::duplex(64);
+        tokio::spawn(async move {
+            for &b in b"PROXY TCP4 203.0.113.9 10.0.0.1 4444 443\r\n" {
+                client.write_all(&[b]).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        });
+        let peer: SocketAddr = "198.51.100.5:5555".parse().unwrap();
+        let res = probe_inbound_proxy_reader(&mut server, peer, false, &[])
+            .await
+            .unwrap();
+        assert!(matches!(
+            res,
+            InboundProbe::Rejected(ProxyRejectReason::UntrustedOrDisabled)
+        ));
     }
 }

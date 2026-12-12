@@ -15,12 +15,35 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
+use dashmap::DashMap;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
 
 use crate::tls::{certs_from_pem, ensure_crypto_provider, private_key_from_pem};
+
+type CacheKey = (
+    String,
+    String,
+    String,
+    Option<SystemTime>,
+    Option<SystemTime>,
+    Option<SystemTime>,
+);
+
+fn upstream_tls_cache() -> &'static DashMap<CacheKey, Arc<ClientConfig>> {
+    static CACHE: OnceLock<DashMap<CacheKey, Arc<ClientConfig>>> = OnceLock::new();
+    CACHE.get_or_init(DashMap::new)
+}
+
+fn file_mtime(path: &str) -> Option<SystemTime> {
+    if path.is_empty() {
+        return None;
+    }
+    std::fs::metadata(path).ok()?.modified().ok()
+}
 
 /// PEM paths for optional upstream TLS client auth / custom CA.
 #[derive(Debug, Clone, Default)]
@@ -42,12 +65,37 @@ pub struct UpstreamTlsPaths<'a> {
 pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<Arc<ClientConfig>> {
     ensure_crypto_provider();
 
+    let ca = paths.ca.trim();
+    let cert = paths.cert.trim();
+    let key = paths.key.trim();
+
+    let has_cert = !cert.is_empty();
+    let has_key = !key.is_empty();
+    if has_cert != has_key {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "upstream_mtls_cert and upstream_mtls_key must both be set or both empty",
+        ));
+    }
+
+    let cache_key: CacheKey = (
+        ca.to_string(),
+        cert.to_string(),
+        key.to_string(),
+        file_mtime(ca),
+        file_mtime(cert),
+        file_mtime(key),
+    );
+    let cache = upstream_tls_cache();
+    if let Some(hit) = cache.get(&cache_key) {
+        return Ok(Arc::clone(hit.value()));
+    }
+
     let mut roots = RootCertStore::empty();
-    if paths.ca.trim().is_empty() {
+    if ca.is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     } else {
-        let ca_pem =
-            crate::tls::read_pem_file(Path::new(paths.ca.trim()), "upstream mTLS CA bundle")?;
+        let ca_pem = crate::tls::read_pem_file(Path::new(ca), "upstream mTLS CA bundle")?;
         let cas = certs_from_pem(&ca_pem)?;
         for der in cas {
             roots
@@ -58,18 +106,9 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
 
     let builder = ClientConfig::builder().with_root_certificates(roots);
 
-    let has_cert = !paths.cert.trim().is_empty();
-    let has_key = !paths.key.trim().is_empty();
-    if has_cert != has_key {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "upstream_mtls_cert and upstream_mtls_key must both be set or both empty",
-        ));
-    }
-
     let mut cfg = if has_cert {
-        let certs = load_certs(Path::new(paths.cert.trim()))?;
-        let key = load_private_key(Path::new(paths.key.trim()))?;
+        let certs = load_certs(Path::new(cert))?;
+        let key = load_private_key(Path::new(key))?;
         builder
             .with_client_auth_cert(certs, key)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
@@ -79,7 +118,13 @@ pub fn build_upstream_client_config(paths: &UpstreamTlsPaths<'_>) -> io::Result<
 
     // Upstream HTTP/1.1 only in the manual PROXY+HTTP write path.
     cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(cfg))
+    let arc = Arc::new(cfg);
+    // Keep cache bounded in case of many distinct temporary paths in tests/reloads.
+    if cache.len() >= 128 {
+        cache.clear();
+    }
+    cache.insert(cache_key, Arc::clone(&arc));
+    Ok(arc)
 }
 
 fn load_certs(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {

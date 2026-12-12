@@ -1,6 +1,6 @@
 [package]
 name = "sedat"
-version = "0.2.19"
+version = "0.2.20"
 edition = "2021"
 rust-version = "1.75"
 description = "Sovereign European Application Platform — high-security reverse proxy (companion to Seda)"
@@ -72,8 +72,8 @@ hex = "0.4"
 getrandom = "0.3"
 socket2 = "0.5"
 
-# HTTP/3 / QUIC (optional)
-quinn = { version = "0.11", optional = true, default-features = false, features = ["runtime-tokio", "rustls"] }
+# HTTP/3 / QUIC (optional) — use aws-lc-rs to avoid pulling duplicate `ring` crypto
+quinn = { version = "0.11", optional = true, default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 h3 = { version = "0.0.8", optional = true }
 h3-quinn = { version = "0.0.10", optional = true }
 
@@ -116,3 +116,4 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+overflow-checks = true

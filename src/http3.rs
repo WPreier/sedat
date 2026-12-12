@@ -14,12 +14,12 @@
 //! Optional HTTP/3 (QUIC) listener — gated by feature `http3` and `experimental.h3`.
 //!
 //! With `http3` enabled, accepted connections are driven through hyperium `h3` /
-//! `h3-quinn` and requests are handed to [`crate::proxy::handle_request`].
+//! `h3-quinn` and requests are handed to [`crate::proxy::handle_request_with_tls`].
 //!
 //! Request and response bodies are streamed (no full intermediate buffer on the
 //! H3 edge); size is tracked against `max_body_bytes` and oversize is fail-closed.
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
 
 #[cfg(feature = "http3")]
@@ -36,13 +36,36 @@ pub fn h3_enabled(cfg: &SedatConfig) -> bool {
     cfg.experimental.h3 && cfg!(feature = "http3")
 }
 
-/// Run an HTTP/3 listener when the `http3` feature is enabled.
+/// Bind UDP and run an HTTP/3 listener when the `http3` feature is enabled.
 pub async fn serve_http3(
     addr: SocketAddr,
     state: ProxyState,
     tls: TlsState,
     limits: Arc<Limiter>,
 ) -> std::io::Result<()> {
+    #[cfg(feature = "http3")]
+    {
+        let socket = UdpSocket::bind(addr)?;
+        serve_http3_socket(socket, state, tls, limits).await
+    }
+
+    #[cfg(not(feature = "http3"))]
+    {
+        let _ = (addr, state, tls, limits);
+        warn!("HTTP/3 requested but binary built without `http3` feature");
+        std::future::pending::<()>().await;
+        Ok(())
+    }
+}
+
+/// Run an HTTP/3 listener on a pre-bound UDP socket (supports privilege drop / sandbox boot).
+pub async fn serve_http3_socket(
+    socket: UdpSocket,
+    state: ProxyState,
+    tls: TlsState,
+    limits: Arc<Limiter>,
+) -> std::io::Result<()> {
+    let addr = socket.local_addr()?;
     let max = limits.max_h3_connections();
     info!(%addr, max_h3 = max, "HTTP/3 listener starting (experimental)");
 
@@ -69,9 +92,15 @@ pub async fn serve_http3(
 
         let mut snapshot = tls.snapshot();
         let mut current = Arc::new(build_quic(&snapshot)?);
-        let endpoint = Endpoint::server((*current).clone(), addr)?;
+        let endpoint = Endpoint::new(
+            quinn::EndpointConfig::default(),
+            Some((*current).clone()),
+            socket,
+            Arc::new(quinn::TokioRuntime),
+        )?;
         info!(%addr, "HTTP/3 QUIC endpoint ready");
 
+        let mut rotation = tls.subscribe();
         while let Some(incoming) = endpoint.accept().await {
             let cur = active.fetch_add(1, Ordering::SeqCst);
             if cur >= max {
@@ -81,8 +110,7 @@ pub async fn serve_http3(
                 continue;
             }
 
-            // Select the current TLS snapshot before starting each handshake.
-            let mut rotation = tls.subscribe();
+            // Select the latest TLS snapshot for new handshakes without aborting active ones.
             let latest = Arc::clone(&rotation.borrow_and_update());
             if !Arc::ptr_eq(&snapshot, &latest) {
                 match build_quic(&latest) {
@@ -111,30 +139,19 @@ pub async fn serve_http3(
             let state = state.clone();
             let limits = limits.clone();
             tokio::spawn(async move {
-                let connected = tokio::select! {
-                    biased;
-                    _ = rotation.changed() => None,
-                    result = connecting => Some(result),
-                };
-                match connected {
-                    Some(Ok(conn)) => {
+                match connecting.await {
+                    Ok(conn) => {
                         let peer = conn.remote_address();
-                        let close = conn.clone();
+                        let sni = conn
+                            .handshake_data()
+                            .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+                            .and_then(|d| d.server_name);
                         debug!(%peer, "h3 connection");
-                        tokio::select! {
-                            biased;
-                            _ = rotation.changed() => {
-                                close.close(0u32.into(), b"TLS snapshot changed");
-                            }
-                            result = drive_h3_connection(conn, peer, state, limits) => {
-                                if let Err(e) = result {
-                                    debug!(%peer, error = %e, "h3 connection ended");
-                                }
-                            }
+                        if let Err(e) = drive_h3_connection(conn, peer, sni, state, limits).await {
+                            debug!(%peer, error = %e, "h3 connection ended");
                         }
                     }
-                    Some(Err(e)) => debug!(error = %e, "h3 handshake failed"),
-                    None => debug!("TLS snapshot changed during QUIC handshake"),
+                    Err(e) => debug!(error = %e, "h3 handshake failed"),
                 }
                 active.fetch_sub(1, Ordering::SeqCst);
             });
@@ -144,7 +161,7 @@ pub async fn serve_http3(
 
     #[cfg(not(feature = "http3"))]
     {
-        let _ = (addr, max, state, tls);
+        let _ = (socket, max, state, tls);
         warn!("HTTP/3 requested but binary built without `http3` feature");
         std::future::pending::<()>().await;
         Ok(())
@@ -155,6 +172,7 @@ pub async fn serve_http3(
 async fn drive_h3_connection(
     conn: quinn::Connection,
     peer: SocketAddr,
+    sni: Option<String>,
     state: ProxyState,
     limits: Arc<Limiter>,
 ) -> Result<(), String> {
@@ -180,9 +198,10 @@ async fn drive_h3_connection(
                 }
                 let state = state.clone();
                 let limits = limits.clone();
+                let sni = sni.clone();
                 let streams_inflight = streams_inflight.clone();
                 tokio::spawn(async move {
-                    let _ = handle_h3_request(resolver, peer, state, limits).await;
+                    let _ = handle_h3_request(resolver, peer, sni, state, limits).await;
                     streams_inflight.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -241,6 +260,7 @@ impl hyper::body::Body for H3ChanBody {
 async fn pump_h3_request_body<S>(
     mut stream: h3::server::RequestStream<S, bytes::Bytes>,
     max_body: usize,
+    idle: std::time::Duration,
     tx: tokio::sync::mpsc::Sender<Result<bytes::Bytes, H3BodyError>>,
 ) -> PumpOutcome<h3::server::RequestStream<S, bytes::Bytes>>
 where
@@ -250,8 +270,17 @@ where
 
     let mut seen = 0usize;
     loop {
-        match stream.recv_data().await {
-            Ok(Some(mut chunk)) => {
+        let next = tokio::select! {
+            biased;
+            _ = tx.closed() => {
+                // Consumer dropped (e.g. early deny 403/404/429); abort reading immediately.
+                stream.stop_sending(h3::error::Code::H3_NO_ERROR);
+                return PumpOutcome::Complete(stream);
+            }
+            res = tokio::time::timeout(idle, stream.recv_data()) => res,
+        };
+        match next {
+            Ok(Ok(Some(mut chunk))) => {
                 while chunk.has_remaining() {
                     let n = chunk.remaining();
                     if seen.saturating_add(n) > max_body {
@@ -260,19 +289,23 @@ where
                         return PumpOutcome::TooLarge(stream);
                     }
                     seen += n;
-                    let data = bytes::Bytes::copy_from_slice(chunk.chunk());
-                    chunk.advance(n);
+                    let data = chunk.copy_to_bytes(n);
                     if tx.send(Ok(data)).await.is_err() {
-                        // Consumer dropped (e.g. early deny); stop reading and keep stream.
                         stream.stop_sending(h3::error::Code::H3_NO_ERROR);
                         return PumpOutcome::Complete(stream);
                     }
                 }
             }
-            Ok(None) => break,
-            Err(e) => {
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
                 let msg = e.to_string();
                 let _ = tx.send(Err(H3BodyError::Recv(msg.clone()))).await;
+                return PumpOutcome::Failed(stream, msg);
+            }
+            Err(_) => {
+                let msg = "h3 request body idle timeout".to_string();
+                let _ = tx.send(Err(H3BodyError::Recv(msg.clone()))).await;
+                stream.stop_sending(h3::error::Code::H3_NO_ERROR);
                 return PumpOutcome::Failed(stream, msg);
             }
         }
@@ -367,6 +400,7 @@ where
 async fn handle_h3_request<C>(
     resolver: h3::server::RequestResolver<C, bytes::Bytes>,
     peer: SocketAddr,
+    sni: Option<String>,
     state: ProxyState,
     limits: Arc<Limiter>,
 ) -> Result<(), String>
@@ -396,18 +430,19 @@ where
         };
         (max_req, max_resp)
     };
+    let idle = limits.idle_timeout().max(std::time::Duration::from_secs(1));
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, H3BodyError>>(8);
     let (ret_tx, ret_rx) = tokio::sync::oneshot::channel::<
         PumpOutcome<h3::server::RequestStream<C::BidiStream, bytes::Bytes>>,
     >();
 
     tokio::spawn(async move {
-        let outcome = pump_h3_request_body(stream, max_req_body, tx).await;
+        let outcome = pump_h3_request_body(stream, max_req_body, idle, tx).await;
         let _ = ret_tx.send(outcome);
     });
 
     let req = req.map(|_| H3ChanBody { rx });
-    let resp = crate::proxy::handle_request(req, peer, state, None)
+    let resp = crate::proxy::handle_request_with_tls(req, peer, state, true, sni)
         .await
         .unwrap_or_else(|infallible| match infallible {});
 

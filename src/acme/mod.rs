@@ -37,13 +37,16 @@ pub use dns::{
 };
 pub use renew::{AcmeManager, AcmeStatus};
 
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tracing::info;
 
 use crate::config::AcmeConfig;
+
+static ACME_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Let's Encrypt staging directory.
 pub const LETSENCRYPT_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
@@ -188,56 +191,62 @@ pub fn load_existing_cert(paths: &AcmePaths) -> io::Result<Option<(Vec<u8>, Vec<
     }
 }
 
-/// Persist cert material; does not delete previous files until write succeeds.
+/// Atomically write a file via a unique sibling temp file, with optional `0o600` mode at creation.
+pub(crate) fn write_atomic_file(
+    path: &Path,
+    data: &[u8],
+    secret_mode: bool,
+    label: &str,
+) -> io::Result<()> {
+    let seq = ACME_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut name = path
+        .file_name()
+        .map(|s| s.to_os_string())
+        .unwrap_or_else(|| "acme.tmp".into());
+    name.push(format!(".{pid}.{seq}.tmp"));
+    let tmp = path.with_file_name(name);
+
+    let write_res = (|| -> io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(if secret_mode { 0o600 } else { 0o644 });
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(io::Error::new(
+            e.kind(),
+            format!("cannot write {label} {}: {e}", tmp.display()),
+        ));
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(io::Error::new(
+            e.kind(),
+            format!("cannot install {label} {}: {e}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+/// Atomically write a secret file (e.g. `acme_account.json`) with mode `0o600` at creation.
+pub(crate) fn write_atomic_secret(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_atomic_file(path, data, true, "ACME secret file")
+}
+
+/// Persist cert material atomically; private key is created `0o600` from inception.
 pub fn persist_cert(paths: &AcmePaths, cert_pem: &[u8], key_pem: &[u8]) -> io::Result<()> {
     paths.ensure()?;
-    let cert_tmp = paths.cert_path.with_extension("pem.tmp");
-    let key_tmp = paths.key_path.with_extension("pem.tmp");
-    fs::write(&cert_tmp, cert_pem).map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!("cannot write TLS certificate {}: {e}", cert_tmp.display()),
-        )
-    })?;
-    fs::write(&key_tmp, key_pem).map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!("cannot write TLS private key {}: {e}", key_tmp.display()),
-        )
-    })?;
-    fs::rename(&cert_tmp, &paths.cert_path).map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!(
-                "cannot install TLS certificate {}: {e}",
-                paths.cert_path.display()
-            ),
-        )
-    })?;
-    fs::rename(&key_tmp, &paths.key_path).map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!(
-                "cannot install TLS private key {}: {e}",
-                paths.key_path.display()
-            ),
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&paths.key_path)?.permissions();
-        perms.set_mode(0o600);
-        fs::set_permissions(&paths.key_path, perms).map_err(|e| {
-            io::Error::new(
-                e.kind(),
-                format!(
-                    "cannot restrict TLS private key {} to mode 0600: {e}",
-                    paths.key_path.display()
-                ),
-            )
-        })?;
-    }
+    write_atomic_file(&paths.key_path, key_pem, true, "TLS private key")?;
+    write_atomic_file(&paths.cert_path, cert_pem, false, "TLS certificate")?;
     Ok(())
 }
 

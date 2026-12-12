@@ -20,6 +20,93 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.20] – 2026-12-12
+
+### Security
+
+- **Boot & OS-Hardening order (`src/main.rs`, `src/hardening/`):** Refactored
+  startup from `#[tokio::main]` to a single-threaded pre-runtime phase: bind
+  all listeners (HTTP, HTTPS, redirect, metrics, HTTP/3 UDP, Admin Unix socket)
+  first, then drop privileges and install Landlock + Seccomp-BPF while still
+  single-threaded so every Tokio worker thread inherits the sandbox.
+- **Landlock & Seccomp completeness (`src/hardening/`, `deploy/seccomp/sedat.json`):**
+  Added missing read/write paths (config parent, TLS cert/key, ACME CA/token,
+  mTLS CA/client cert, audit JSONL parent, ban-share file/parent, DNS-01 file
+  dir, `/etc/resolv.conf`, `/etc/hosts`, `/etc/ssl/certs`), fixed
+  `landlock_create_ruleset` ABI probing (`v1`–`v5`), removed `unsafe`
+  single-thread assumptions, and added missing runtime syscalls (`flock`,
+  `fchmod`, `ftruncate`, `statx`, `newfstatat`, `getrandom`, `rseq`, etc.) to
+  both the BPF allowlist and Docker seccomp profile.
+- **systemd units (`deploy/sedat.service`, `deploy/sedat@.service`):** Switched
+  `Type=notify`, added `AmbientCapabilities=CAP_NET_BIND_SERVICE` and
+  `CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN
+  CAP_DAC_OVERRIDE`, tightened `ReadWritePaths=`, and ensured `sedat` drops to
+  its unprivileged user cleanly.
+- **Fail-closed Unix Admin Socket & Metrics Sidecar (`src/admin/mod.rs`):**
+  Admin socket creation fails closed if `chown`/`chmod` fails; lines are capped
+  at 4 KiB with a 30 s idle timeout and a 5-failure `AUTH` lockout; blocking
+  admin operations (`reload`, `reload-token`, `selftest`, `SIGHUP`) run via
+  `spawn_blocking`; loopback metrics sidecar validates the `Host` header against
+  DNS rebinding, enforces `header_read_timeout`, and escapes `\n`/`\r` in
+  Prometheus labels.
+- **Atomic `0o600` secret writes (`src/config/mod.rs`, `src/acme/mod.rs`,
+  `src/limits/ban_share.rs`):** Replaced non-atomic write+chmod sequences with
+  unique temp files created directly with mode `0o600`, `sync_all`, and atomic
+  rename. Added cross-process `flock` serialization and expired-entry pruning to
+  ban-share writes.
+- **OPSEC cleanup:** Replaced internal hostnames, RFC1918 lab IPs, and
+  placeholder tokens in `assets/default_config.toml`, `docs/`, `examples/`,
+  `docker-compose.dev.yml`, `deploy/Dockerfile.dev`, and `scripts/` with RFC
+  5737 / RFC 2606 documentation addresses (`example.com`, `192.0.2.x`,
+  `198.51.100.x`, `203.0.113.x`). The bundled temporary bootstrap certificate
+  (`assets/tls/sedat.ppc.at.{crt,key}`) and manufacturer attribution remain
+  unchanged as requested.
+
+### Fixed
+
+- **Proxy & Protocol (`src/proxy/`, `src/tls/mod.rs`, `src/http3.rs`):**
+  - Enforced `max_header_bytes` and `max_headers` consistently on HTTP/1,
+    HTTP/2, and HTTP/3; fixed `raw_http_headers_smuggling` to reject conflicting
+    duplicate `Content-Length` headers and obfuscated `Content-Length :`
+    spacing; closed `path_has_traversal` gaps for `%2e%2e`, `%2f`, `%5c`, `%00`.
+  - Fixed `forward.rs` hop-by-hop header stripping (including `Connection`
+    nominated headers), response body streaming limits (`Limited` + idle/total
+    timeouts), upstream `Host` header handling, and PROXY Protocol v2 header
+    injection on pooled/retried connections.
+  - Fixed TLS SNI vs `Host` mismatch checks, H2 `header_read_timeout` /
+    `max_concurrent_streams` / `max_header_list_size`, and HTTP/3 UDP accept
+    semaphore release + per-stream timeouts and header caps.
+  - Fixed `proxy_protocol.rs` v2 length validation and `PrefixedStream`
+    buffering edge cases; fixed `router.rs` longest-prefix boundary matching;
+    fixed `pool.rs` health check path validation and upstream mTLS client
+    builder (`upstream_mtls.rs`).
+- **Limits & Config (`src/limits/mod.rs`, `src/config/validate.rs`):**
+  - Eliminated deadlock/lock-holding across ban-share disk I/O by dropping
+    `DashMap` shard and per-IP locks before publishing; throttled sliding-ban
+    disk writes; bounded `ips` and `route_ips` maps to 100 000 entries with
+    stale eviction.
+  - Fixed IPv4-mapped IPv6 CIDR underflow panic in `ip_in_cidr`; allowed
+    wildcard ACME domains (`*.example.com`); fixed `metrics_listen` validation
+    and rejected control characters in `upstream_health_path`.
+  - Fixed `--resetconfig` (now exits cleanly without starting listeners) and
+    made `--validate` strictly read-only.
+- **ACME (`src/acme/`):**
+  - Reused persisted `acme_account.json` across restarts when directory host
+    matches; added `Notify` wake-up on config reload; honored ARI `Retry-After`;
+    skipped already-`Valid` authorizations; ensured DNS-01 cleanup runs on both
+    success and failure (including Webhook token tracking); added 30 s timeouts
+    and 1 MiB body caps on DNS/ARI HTTP requests; fixed UTF-8 safe log
+    truncation.
+- **Audit & Selftest (`src/audit.rs`, `src/admin/selftest.rs`):** Fixed JSONL
+  rotation race/size accounting; tightened `state_dir.is_dir()` checks,
+  `client_allowlist`/`client_denylist` validation, pool member checks, and
+  runtime sandbox reporting.
+- **Cargo & Tests (`Cargo.toml`, `tests/`, `.github/workflows/ci.yml`):**
+  Switched `quinn` to `rustls-aws-lc-rs` (removing duplicate `ring`), enabled
+  `overflow-checks = true` in release profile, fixed HTTP/2 `END_STREAM` flag
+  bug and no-op assertions in `h2_attack_corpus`, `attack_hygiene`, and
+  `h3_attack_corpus`, and added `release/**` + `--features http3 --lib` to CI.
+
 ## [0.2.19] – 2026-12-10
 
 ### Changed

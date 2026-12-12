@@ -1,5 +1,6 @@
 # Dev image: full toolchain for `cargo test` / clippy inside Compose
 FROM rust:latest
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 RUN rustup component add clippy rustfmt
 WORKDIR /src
 COPY . .

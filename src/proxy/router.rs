@@ -80,6 +80,18 @@ pub struct RouteMatch {
     pub upstream_health_recover_threshold: u32,
 }
 
+fn prefix_matches(prefix: &str, path: &str) -> bool {
+    if prefix == "/" {
+        return path.starts_with('/');
+    }
+    if !path.starts_with(prefix) {
+        return false;
+    }
+    prefix.ends_with('/')
+        || path.len() == prefix.len()
+        || path.as_bytes().get(prefix.len()) == Some(&b'/')
+}
+
 /// Resolve host + path to a route. Longest matching prefix wins. Unknown host → `None`.
 pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<RouteMatch> {
     let host_lc = host.to_ascii_lowercase();
@@ -90,7 +102,7 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
 
     let mut best: Option<&PathRoute> = None;
     for p in &vhost.paths {
-        if path.starts_with(&p.prefix) {
+        if prefix_matches(&p.prefix, path) {
             match best {
                 None => best = Some(p),
                 Some(cur) if p.prefix.len() > cur.prefix.len() => best = Some(p),
@@ -158,6 +170,11 @@ mod tests {
         };
         let m = resolve_route(&routes, "example.com", "/api/v1").unwrap();
         assert_eq!(m.upstream, "http://127.0.0.1:2");
+        let exact = resolve_route(&routes, "example.com", "/api").unwrap();
+        assert_eq!(exact.upstream, "http://127.0.0.1:2");
+        // Prefix boundary: /api must NOT hijack /apiv2.
+        let sibling = resolve_route(&routes, "example.com", "/apiv2").unwrap();
+        assert_eq!(sibling.upstream, "http://127.0.0.1:1");
     }
 
     #[test]

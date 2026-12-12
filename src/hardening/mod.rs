@@ -92,10 +92,36 @@ pub fn drop_privileges(server: &ServerConfig) -> std::io::Result<DropResult> {
             u.gid
         };
 
+        #[cfg(target_os = "linux")]
+        {
+            // Drop any root supplementary groups (CWE-271) before switching UID/GID.
+            let rc = unsafe { libc::setgroups(0, std::ptr::null()) };
+            if rc != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("setgroups(&[]) failed: {}", std::io::Error::last_os_error()),
+                ));
+            }
+        }
+
         setgid(Gid::from_raw(gid.as_raw()))
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
         setuid(Uid::from_raw(u.uid.as_raw()))
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
+
+        if nix::unistd::geteuid().as_raw() != u.uid.as_raw()
+            || nix::unistd::getegid().as_raw() != gid.as_raw()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "post-drop UID/GID verification failed",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // Prevent core dumps / unprivileged ptrace of TLS keys & tokens.
+            let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        }
         info!(user, "privileges dropped");
         Ok(DropResult::Dropped { user: user.clone() })
     }
@@ -197,9 +223,10 @@ fn try_landlock(
     const LANDLOCK_ACCESS_FS_MAKE_BLOCK: u64 = 1 << 11;
     const LANDLOCK_ACCESS_FS_MAKE_SYM: u64 = 1 << 12;
 
-    const ACCESS_FS_ROUGHLY_READ: u64 =
-        LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
-    const ACCESS_FS_ROUGHLY_WRITE: u64 = LANDLOCK_ACCESS_FS_WRITE_FILE
+    const ACCESS_FS_HANDLED_ALL: u64 = LANDLOCK_ACCESS_FS_EXECUTE
+        | LANDLOCK_ACCESS_FS_WRITE_FILE
+        | LANDLOCK_ACCESS_FS_READ_FILE
+        | LANDLOCK_ACCESS_FS_READ_DIR
         | LANDLOCK_ACCESS_FS_REMOVE_DIR
         | LANDLOCK_ACCESS_FS_REMOVE_FILE
         | LANDLOCK_ACCESS_FS_MAKE_CHAR
@@ -209,6 +236,32 @@ fn try_landlock(
         | LANDLOCK_ACCESS_FS_MAKE_FIFO
         | LANDLOCK_ACCESS_FS_MAKE_BLOCK
         | LANDLOCK_ACCESS_FS_MAKE_SYM;
+
+    // System library trees need EXECUTE for dynamic loader; data/config dirs do not.
+    const ACCESS_FS_SYSLIB_READ: u64 =
+        LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+    const ACCESS_FS_DIR_READ: u64 = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+    const ACCESS_FS_FILE_READ: u64 = LANDLOCK_ACCESS_FS_READ_FILE;
+    const ACCESS_FS_DIR_WRITE: u64 = LANDLOCK_ACCESS_FS_WRITE_FILE
+        | LANDLOCK_ACCESS_FS_REMOVE_DIR
+        | LANDLOCK_ACCESS_FS_REMOVE_FILE
+        | LANDLOCK_ACCESS_FS_MAKE_DIR
+        | LANDLOCK_ACCESS_FS_MAKE_REG
+        | LANDLOCK_ACCESS_FS_MAKE_SOCK
+        | LANDLOCK_ACCESS_FS_MAKE_FIFO
+        | LANDLOCK_ACCESS_FS_MAKE_SYM;
+    const ACCESS_FS_FILE_WRITE: u64 = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE;
+
+    struct OwnedFd(i32);
+    impl Drop for OwnedFd {
+        fn drop(&mut self) {
+            if self.0 >= 0 {
+                unsafe {
+                    libc::close(self.0);
+                }
+            }
+        }
+    }
 
     #[repr(C)]
     struct LandlockRulesetAttr {
@@ -222,10 +275,10 @@ fn try_landlock(
     }
 
     let attr = LandlockRulesetAttr {
-        handled_access_fs: ACCESS_FS_ROUGHLY_READ | ACCESS_FS_ROUGHLY_WRITE,
+        handled_access_fs: ACCESS_FS_HANDLED_ALL,
     };
 
-    let ruleset = unsafe {
+    let ruleset_raw = unsafe {
         libc::syscall(
             LANDLOCK_CREATE_RULESET,
             &attr as *const LandlockRulesetAttr,
@@ -233,13 +286,15 @@ fn try_landlock(
             0u32,
         )
     };
-    if ruleset < 0 {
+    if ruleset_raw < 0 {
         let err = std::io::Error::last_os_error();
         return Err(format!("create_ruleset: {err}"));
     }
-    let ruleset = ruleset as i32;
+    let ruleset = OwnedFd(ruleset_raw as i32);
 
-    let add_path = |path: &Path, access: u64| -> Result<(), String> {
+    let add_path = |path: &Path, dir_access: u64, file_access: u64| -> Result<(), String> {
+        let is_dir = path.is_dir();
+        let access = if is_dir { dir_access } else { file_access };
         let c =
             std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         let fd = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
@@ -250,21 +305,22 @@ fn try_landlock(
                 std::io::Error::last_os_error()
             ));
         }
+        let path_fd = OwnedFd(fd);
         let path_attr = LandlockPathBeneathAttr {
             allowed_access: access,
-            parent_fd: fd,
+            parent_fd: path_fd.0,
         };
         const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
         let rc = unsafe {
             libc::syscall(
                 LANDLOCK_ADD_RULE,
-                ruleset,
+                ruleset.0,
                 LANDLOCK_RULE_PATH_BENEATH,
                 &path_attr as *const LandlockPathBeneathAttr,
                 0u32,
             )
         };
-        unsafe { libc::close(fd) };
+        drop(path_fd);
         if rc < 0 {
             return Err(format!(
                 "add_rule {}: {}",
@@ -276,42 +332,67 @@ fn try_landlock(
     };
 
     // Always allow reading system libs/certs and writing state_dir.
-    let _ = add_path(Path::new("/usr"), ACCESS_FS_ROUGHLY_READ);
-    let _ = add_path(Path::new("/lib"), ACCESS_FS_ROUGHLY_READ);
-    let _ = add_path(Path::new("/lib64"), ACCESS_FS_ROUGHLY_READ);
-    let _ = add_path(Path::new("/etc"), ACCESS_FS_ROUGHLY_READ);
+    let _ = add_path(
+        Path::new("/usr"),
+        ACCESS_FS_SYSLIB_READ,
+        ACCESS_FS_FILE_READ,
+    );
+    let _ = add_path(
+        Path::new("/lib"),
+        ACCESS_FS_SYSLIB_READ,
+        ACCESS_FS_FILE_READ,
+    );
+    let _ = add_path(
+        Path::new("/lib64"),
+        ACCESS_FS_SYSLIB_READ,
+        ACCESS_FS_FILE_READ,
+    );
+    let _ = add_path(Path::new("/etc"), ACCESS_FS_DIR_READ, ACCESS_FS_FILE_READ);
+    // /dev/null is a char device (non-directory); only file R/W rights are valid.
     let _ = add_path(
         Path::new("/dev/null"),
-        ACCESS_FS_ROUGHLY_READ | LANDLOCK_ACCESS_FS_WRITE_FILE,
+        ACCESS_FS_FILE_WRITE,
+        ACCESS_FS_FILE_WRITE,
     );
     let _ = std::fs::create_dir_all(state_dir);
-    add_path(state_dir, ACCESS_FS_ROUGHLY_READ | ACCESS_FS_ROUGHLY_WRITE)?;
+    add_path(
+        state_dir,
+        ACCESS_FS_DIR_READ | ACCESS_FS_DIR_WRITE,
+        ACCESS_FS_FILE_WRITE,
+    )?;
     for p in extra_rw {
-        let _ = std::fs::create_dir_all(p);
+        if !p.exists() {
+            let _ = std::fs::create_dir_all(p);
+        }
         if p.exists() {
-            add_path(p, ACCESS_FS_ROUGHLY_READ | ACCESS_FS_ROUGHLY_WRITE)?;
+            add_path(
+                p,
+                ACCESS_FS_DIR_READ | ACCESS_FS_DIR_WRITE,
+                ACCESS_FS_FILE_WRITE,
+            )?;
         }
     }
     for p in extra_ro {
         if p.exists() {
-            let _ = add_path(p, ACCESS_FS_ROUGHLY_READ);
+            if let Err(e) = add_path(p, ACCESS_FS_DIR_READ, ACCESS_FS_FILE_READ) {
+                tracing::warn!(path = %p.display(), error = %e, "landlock extra_ro rule failed");
+            }
         }
     }
     // systemd notify socket path lives under /run
-    let _ = add_path(Path::new("/run"), ACCESS_FS_ROUGHLY_READ);
+    let _ = add_path(Path::new("/run"), ACCESS_FS_DIR_READ, ACCESS_FS_FILE_READ);
 
     // NO_NEW_PRIVS is required before restrict_self.
     let nnp = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
     if nnp != 0 {
-        unsafe { libc::close(ruleset) };
         return Err(format!(
             "PR_SET_NO_NEW_PRIVS: {}",
             std::io::Error::last_os_error()
         ));
     }
 
-    let rc = unsafe { libc::syscall(LANDLOCK_RESTRICT_SELF, ruleset, 0u32) };
-    unsafe { libc::close(ruleset) };
+    let rc = unsafe { libc::syscall(LANDLOCK_RESTRICT_SELF, ruleset.0, 0u32) };
+    drop(ruleset);
     if rc < 0 {
         return Err(format!(
             "restrict_self: {}",

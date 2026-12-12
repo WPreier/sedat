@@ -18,10 +18,10 @@ enabled = true
 # or installs the bundled self-signed certificate for sedat.ppc.at.
 
 [acme]
-enabled = true
+enabled = false
 directory = "staging"
-email = "helpdesk@kmbcloud.at"
-domains = ["sedat.ppc.at", "ppc.at", "www.ppc.at", "malama.at", "www.malama.at"]
+email = "admin@example.com"
+domains = ["edge.example.com", "example.com", "www.example.com"]
 dns_provider = "file"       # file | cloudflare | webhook
 dns_file = "./state/acme-dns-challenge.txt"
 # cloudflare_api_token = ""  # or SEDAT_CLOUDFLARE_API_TOKEN
@@ -32,25 +32,25 @@ dns_file = "./state/acme-dns-challenge.txt"
 # renew_days_before = 30     # fallback when ARI unavailable
 
 [[routes.hosts]]
-host = "ppc.at"
+host = "example.com"
 [[routes.hosts.paths]]
 prefix = "/"
 upstream = "http://127.0.0.1:8002"
 
 [[routes.hosts]]
-host = "www.ppc.at"
+host = "www.example.com"
 [[routes.hosts.paths]]
 prefix = "/"
 upstream = "http://127.0.0.1:8002"
 
 [[routes.hosts]]
-host = "malama.at"
+host = "site2.example.com"
 [[routes.hosts.paths]]
 prefix = "/"
 upstream = "http://127.0.0.1:8001"
 
 [[routes.hosts]]
-host = "www.malama.at"
+host = "www.site2.example.com"
 [[routes.hosts.paths]]
 prefix = "/"
 upstream = "http://127.0.0.1:8001"

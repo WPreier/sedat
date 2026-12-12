@@ -15,8 +15,8 @@ limitations under the License.
 -->
 # SeDat — Stand und offene Punkte
 
-Stand **0.2.19**. Phasen **P0–P17** und die nachgezogenen Proxy-Punkte bis
-v0.2.11 sind implementiert. Diese Seite ist die aktuelle Lücke zwischen
+Stand **0.2.20**. Phasen **P0–P17** und die nachgezogenen Proxy-Punkte bis
+v0.2.20 sind implementiert. Diese Seite ist die aktuelle Lücke zwischen
 Code und Freigabe. Historische Roadmaps bleiben als Verlauf; widerspricht
 eine ältere Datei dieser Seite, gilt diese Seite.
 

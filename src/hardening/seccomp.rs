@@ -78,7 +78,8 @@ pub fn apply_default_bpf() -> Result<(), String> {
 /// Syscalls SeDat needs for Tokio/hyper/rustls reverse-proxy operation.
 ///
 /// Intentionally **denies** `execve`/`execveat`, `ptrace`, `mount`, `reboot`,
-/// module load, and similar high-blast-radius calls (default → EPERM).
+/// `fork`/`vfork`, `memfd_create`, module load, and similar high-blast-radius
+/// calls (default → EPERM).
 fn allowed_syscalls() -> Vec<i64> {
     let mut v = vec![
         // I/O
@@ -118,6 +119,8 @@ fn allowed_syscalls() -> Vec<i64> {
         libc::SYS_epoll_create1,
         libc::SYS_epoll_ctl,
         libc::SYS_epoll_pwait,
+        libc::SYS_epoll_pwait2,
+        libc::SYS_ppoll,
         libc::SYS_eventfd2,
         libc::SYS_pipe2,
         // memory
@@ -154,10 +157,12 @@ fn allowed_syscalls() -> Vec<i64> {
         libc::SYS_tgkill,
         // fd control / stat
         libc::SYS_fcntl,
+        libc::SYS_flock,
         libc::SYS_ioctl,
         libc::SYS_dup,
         libc::SYS_dup3,
         libc::SYS_fstat,
+        libc::SYS_fstatfs,
         libc::SYS_newfstatat,
         libc::SYS_statx,
         libc::SYS_getdents64,
@@ -169,12 +174,11 @@ fn allowed_syscalls() -> Vec<i64> {
         libc::SYS_readlinkat,
         libc::SYS_faccessat,
         libc::SYS_faccessat2,
-        // admin socket ACL (chmod 0600/0660; chown group may still EPERM after drop)
+        // admin socket / secret file ACL (cross-arch *at variants)
         libc::SYS_fchmod,
-        libc::SYS_chmod,
+        libc::SYS_fchmodat,
         libc::SYS_fchown,
-        libc::SYS_chown,
-        libc::SYS_lchown,
+        libc::SYS_fchownat,
         // misc process
         libc::SYS_getpid,
         libc::SYS_gettid,
@@ -188,7 +192,6 @@ fn allowed_syscalls() -> Vec<i64> {
         libc::SYS_prctl,
         libc::SYS_getrlimit,
         libc::SYS_prlimit64,
-        libc::SYS_memfd_create,
         libc::SYS_timerfd_create,
         libc::SYS_timerfd_settime,
         libc::SYS_timerfd_gettime,
@@ -200,15 +203,14 @@ fn allowed_syscalls() -> Vec<i64> {
         v.extend_from_slice(&[
             libc::SYS_open,
             libc::SYS_poll,
-            libc::SYS_ppoll,
             libc::SYS_epoll_create,
             libc::SYS_epoll_wait,
             libc::SYS_pipe,
             libc::SYS_dup2,
             libc::SYS_arch_prctl,
-            libc::SYS_fork, // some allocators / tooling; still no execve
-            libc::SYS_vfork,
-            libc::SYS_wait4,
+            libc::SYS_chmod,
+            libc::SYS_chown,
+            libc::SYS_lchown,
             libc::SYS_access,
             libc::SYS_unlink,
             libc::SYS_rename,
@@ -218,11 +220,6 @@ fn allowed_syscalls() -> Vec<i64> {
             libc::SYS_lstat,
             libc::SYS_time,
         ]);
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        v.extend_from_slice(&[libc::SYS_epoll_pwait2, libc::SYS_ppoll, libc::SYS_fstatfs]);
     }
 
     v.sort_unstable();
@@ -246,12 +243,15 @@ mod tests {
         assert!(set.contains(&libc::SYS_socket));
         assert!(set.contains(&libc::SYS_epoll_ctl));
         assert!(set.contains(&libc::SYS_clone));
+        assert!(set.contains(&libc::SYS_flock));
+        assert!(set.contains(&libc::SYS_fchmodat));
         // High-blast-radius calls must NOT be in the allowlist.
         assert!(!set.contains(&libc::SYS_execve));
         assert!(!set.contains(&libc::SYS_execveat));
         assert!(!set.contains(&libc::SYS_ptrace));
         assert!(!set.contains(&libc::SYS_mount));
         assert!(!set.contains(&libc::SYS_reboot));
+        assert!(!set.contains(&libc::SYS_memfd_create));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Copyright 2026 Wolfgang Preier
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -11,7 +12,6 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#!/usr/bin/env bash
 set -euo pipefail
 BASE="${SEDAT_URL:-http://127.0.0.1:8080}"
 

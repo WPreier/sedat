@@ -26,10 +26,11 @@ pub use selftest::{now_start, run_selftest, SelftestCheck, SelftestReport};
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tracing::{info, warn};
 
 use crate::acme::AcmeStatus;
@@ -38,9 +39,20 @@ use crate::config::{
     self, format_audit_summary, format_restart_required_note, restart_required_gauges,
     restart_required_keys, security_diff, SedatConfig,
 };
+use crate::hardening::SandboxResult;
 use crate::limits::Limiter;
 use crate::proxy::{configured_upstreams, UpstreamHealth};
 use crate::tls::TlsState;
+
+/// Maximum bytes accepted for a single admin socket command line.
+#[cfg(unix)]
+const MAX_ADMIN_LINE_BYTES: usize = 4096;
+/// Idle timeout per admin socket command line.
+#[cfg(unix)]
+const ADMIN_LINE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Consecutive failed AUTH attempts before closing an admin connection.
+#[cfg(unix)]
+const MAX_ADMIN_AUTH_FAILURES: u32 = 5;
 
 /// Shared admin state.
 #[derive(Clone)]
@@ -69,6 +81,8 @@ pub struct AdminState {
     pub boot: RestartOnlySnapshot,
     /// Upstream pool health (S-04).
     pub upstream_health: Arc<UpstreamHealth>,
+    /// Runtime sandbox outcome recorded at process boot (optional for tests).
+    pub sandbox: Option<SandboxResult>,
 }
 
 /// Apply admin socket filesystem ACL: `0600` owner-only, or `0660` + group when configured.
@@ -77,10 +91,34 @@ pub fn apply_admin_socket_acl(
     socket_path: &Path,
     admin_group: Option<&str>,
 ) -> std::io::Result<()> {
+    apply_admin_socket_acl_with_owner(socket_path, admin_group, None, None)
+}
+
+#[cfg(unix)]
+fn apply_admin_socket_acl_with_owner(
+    socket_path: &Path,
+    admin_group: Option<&str>,
+    drop_user: Option<&str>,
+    drop_group: Option<&str>,
+) -> std::io::Result<()> {
+    use nix::unistd::{chown, Gid, Group, Uid, User};
     use std::os::unix::fs::PermissionsExt;
 
+    let owner_uid = if let Some(uname) = drop_user {
+        let u = User::from_name(uname)
+            .map_err(std::io::Error::other)?
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("user `{uname}` not found"),
+                )
+            })?;
+        Some((Uid::from_raw(u.uid.as_raw()), Gid::from_raw(u.gid.as_raw())))
+    } else {
+        None
+    };
+
     if let Some(gname) = admin_group {
-        use nix::unistd::{chown, Gid, Group};
         let group = Group::from_name(gname)
             .map_err(std::io::Error::other)?
             .ok_or_else(|| {
@@ -89,8 +127,12 @@ pub fn apply_admin_socket_acl(
                     format!("admin_group `{gname}` not found"),
                 )
             })?;
-        chown(socket_path, None, Some(Gid::from_raw(group.gid.as_raw())))
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
+        chown(
+            socket_path,
+            owner_uid.map(|(u, _)| u),
+            Some(Gid::from_raw(group.gid.as_raw())),
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o660))?;
         info!(
             path = %socket_path.display(),
@@ -99,6 +141,23 @@ pub fn apply_admin_socket_acl(
             "admin socket group ACL applied"
         );
     } else {
+        if let Some((uid, user_gid)) = owner_uid {
+            let target_gid = if let Some(gname) = drop_group {
+                let g = Group::from_name(gname)
+                    .map_err(std::io::Error::other)?
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            format!("group `{gname}` not found"),
+                        )
+                    })?;
+                Gid::from_raw(g.gid.as_raw())
+            } else {
+                user_gid
+            };
+            chown(socket_path, Some(uid), Some(target_gid))
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
+        }
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))?;
         info!(
             path = %socket_path.display(),
@@ -109,34 +168,73 @@ pub fn apply_admin_socket_acl(
     Ok(())
 }
 
-/// Run admin socket accept loop (Unix). On Windows, logs and returns immediately.
+/// Bind the admin Unix socket synchronously and apply fail-closed ACLs before privilege drop.
+#[cfg(unix)]
+pub fn bind_admin_socket(
+    socket_path: &Path,
+    admin_group: Option<&str>,
+    drop_user: Option<&str>,
+    drop_group: Option<&str>,
+) -> std::io::Result<std::os::unix::net::UnixListener> {
+    if socket_path.exists() {
+        let _ = std::fs::remove_file(socket_path);
+    }
+    if let Some(parent) = socket_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let listener = std::os::unix::net::UnixListener::bind(socket_path)?;
+    listener.set_nonblocking(true)?;
+    if let Err(e) =
+        apply_admin_socket_acl_with_owner(socket_path, admin_group, drop_user, drop_group)
+    {
+        let _ = std::fs::remove_file(socket_path);
+        return Err(std::io::Error::new(
+            e.kind(),
+            format!(
+                "admin socket ACL failed for {} (fail-closed, socket removed): {e}",
+                socket_path.display()
+            ),
+        ));
+    }
+    Ok(listener)
+}
+
+/// Serve admin commands on a pre-bound Unix socket listener (fail-closed ACL already applied).
+#[cfg(unix)]
+pub async fn serve_admin_listener(
+    std_listener: std::os::unix::net::UnixListener,
+    state: AdminState,
+) -> std::io::Result<()> {
+    let listener = tokio::net::UnixListener::from_std(std_listener)?;
+    info!("admin socket listening");
+    loop {
+        let (conn, _) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(error = %e, "admin socket accept error; backing off briefly");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let state = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = handle_client(conn, state).await {
+                warn!(error = %e, "admin client error");
+            }
+        });
+    }
+}
+
+/// Run admin socket accept loop (Unix). On Windows, logs and pends forever.
 pub async fn serve_admin(socket_path: &Path, state: AdminState) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use tokio::net::UnixListener;
-
-        if socket_path.exists() {
-            let _ = std::fs::remove_file(socket_path);
-        }
-        if let Some(parent) = socket_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let listener = UnixListener::bind(socket_path)?;
         let admin_group = state.config.load().server.admin_group.clone();
-        if let Err(e) = apply_admin_socket_acl(socket_path, admin_group.as_deref()) {
-            warn!(error = %e, "admin socket ACL failed; continuing with umask default");
-        }
-        info!(path = %socket_path.display(), "admin socket listening");
-
-        loop {
-            let (conn, _) = listener.accept().await?;
-            let state = state.clone();
-            tokio::spawn(async move {
-                if let Err(e) = handle_client(conn, state).await {
-                    warn!(error = %e, "admin client error");
-                }
-            });
-        }
+        let std_listener = bind_admin_socket(socket_path, admin_group.as_deref(), None, None)?;
+        info!(path = %socket_path.display(), "admin socket bound");
+        serve_admin_listener(std_listener, state).await
     }
 
     #[cfg(not(unix))]
@@ -161,12 +259,126 @@ pub async fn serve_sighup_reload(state: AdminState) {
     };
     info!("SIGHUP reload handler ready");
     while hup.recv().await.is_some() {
-        let reply = apply_live_reload(&state);
+        let st = state.clone();
+        let reply = tokio::task::spawn_blocking(move || apply_live_reload(&st))
+            .await
+            .unwrap_or_else(|e| format!("ERR reload task failed: {e}\n"));
         if reply.starts_with("OK") {
             info!(%reply, "SIGHUP config reload ok");
         } else {
             warn!(%reply, "SIGHUP config reload failed (previous active kept)");
         }
+    }
+}
+
+/// Validate `Host` header on loopback metrics sidecar to mitigate DNS rebinding.
+fn is_loopback_host_header(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((v6, after)) => {
+                if !after.is_empty()
+                    && !after
+                        .strip_prefix(':')
+                        .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return false;
+                }
+                v6
+            }
+            None => return false,
+        }
+    } else if let Some((h, p)) = trimmed.rsplit_once(':') {
+        if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
+/// Serve loopback HTTP metrics on a pre-bound `TcpListener`.
+pub async fn serve_metrics_listener(
+    listener: tokio::net::TcpListener,
+    state: AdminState,
+) -> std::io::Result<()> {
+    use bytes::Bytes;
+    use http_body_util::Full;
+    use hyper::server::conn::http1;
+    use hyper::service::service_fn;
+    use hyper::{Request, Response, StatusCode};
+    use hyper_util::rt::{TokioIo, TokioTimer};
+    use std::convert::Infallible;
+
+    let addr = listener.local_addr()?;
+    let token_required = state.tokens.is_required();
+    info!(
+        %addr,
+        token_required,
+        "metrics sidecar listening (loopback)"
+    );
+    loop {
+        let (stream, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(error = %e, "metrics sidecar accept error; backing off briefly");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        if !peer.ip().is_loopback() {
+            warn!(%peer, "rejected non-loopback metrics scrape");
+            continue;
+        }
+        let state = state.clone();
+        tokio::spawn(async move {
+            let io = TokioIo::new(stream);
+            let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
+                let state = state.clone();
+                async move {
+                    if let Some(host) = req
+                        .headers()
+                        .get(hyper::header::HOST)
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        if !is_loopback_host_header(host) {
+                            warn!(
+                                host,
+                                "rejected metrics scrape with non-loopback Host header"
+                            );
+                            let resp = Response::builder()
+                                .status(StatusCode::FORBIDDEN)
+                                .body(Full::new(Bytes::from_static(b"forbidden")))
+                                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())));
+                            return Ok::<_, Infallible>(resp);
+                        }
+                    }
+                    let auth = req
+                        .headers()
+                        .get(hyper::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok());
+                    let resp =
+                        metrics_sidecar_response(&state, req.method(), req.uri().path(), auth);
+                    Ok::<_, Infallible>(resp)
+                }
+            });
+            let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(io, svc)
+                .await;
+        });
     }
 }
 
@@ -181,43 +393,8 @@ pub async fn serve_metrics_sidecar(
     addr: std::net::SocketAddr,
     state: AdminState,
 ) -> std::io::Result<()> {
-    use hyper::server::conn::http1;
-    use hyper::service::service_fn;
-    use hyper::Request;
-    use hyper_util::rt::TokioIo;
-    use std::convert::Infallible;
-
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let token_required = state.tokens.is_required();
-    info!(
-        %addr,
-        token_required,
-        "metrics sidecar listening (loopback)"
-    );
-    loop {
-        let (stream, peer) = listener.accept().await?;
-        if !peer.ip().is_loopback() {
-            warn!(%peer, "rejected non-loopback metrics scrape");
-            continue;
-        }
-        let state = state.clone();
-        tokio::spawn(async move {
-            let io = TokioIo::new(stream);
-            let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
-                let state = state.clone();
-                async move {
-                    let auth = req
-                        .headers()
-                        .get(hyper::header::AUTHORIZATION)
-                        .and_then(|v| v.to_str().ok());
-                    let resp =
-                        metrics_sidecar_response(&state, req.method(), req.uri().path(), auth);
-                    Ok::<_, Infallible>(resp)
-                }
-            });
-            let _ = http1::Builder::new().serve_connection(io, svc).await;
-        });
-    }
+    serve_metrics_listener(listener, state).await
 }
 
 /// Build the HTTP response for one metrics-sidecar request (testable without a listener).
@@ -269,16 +446,95 @@ pub fn metrics_sidecar_response(
 #[cfg(unix)]
 async fn handle_client(conn: tokio::net::UnixStream, state: AdminState) -> std::io::Result<()> {
     let (reader, mut writer) = conn.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
     let mut authed = false;
-    while let Some(line) = lines.next_line().await? {
-        let (reply, done) = dispatch_admin_line(&state, &mut authed, &line);
+    let mut auth_failures: u32 = 0;
+    let mut buf = Vec::with_capacity(256);
+
+    loop {
+        buf.clear();
+        let read_res = tokio::time::timeout(
+            ADMIN_LINE_TIMEOUT,
+            reader
+                .by_ref()
+                .take((MAX_ADMIN_LINE_BYTES + 1) as u64)
+                .read_until(b'\n', &mut buf),
+        )
+        .await;
+        let n = match read_res {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                let _ = writer.write_all(b"ERR idle timeout\n").await;
+                break;
+            }
+        };
+        if n > MAX_ADMIN_LINE_BYTES || (n == MAX_ADMIN_LINE_BYTES && !buf.ends_with(b"\n")) {
+            let _ = writer.write_all(b"ERR line too long\n").await;
+            break;
+        }
+        let line = match std::str::from_utf8(&buf) {
+            Ok(s) => s.trim_end_matches(['\r', '\n']),
+            Err(_) => {
+                let _ = writer.write_all(b"ERR invalid utf-8\n").await;
+                break;
+            }
+        };
+
+        let (reply, mut done) = dispatch_admin_line_async(&state, &mut authed, line).await;
+        if reply.starts_with("ERR auth failed") {
+            auth_failures = auth_failures.saturating_add(1);
+            if auth_failures >= MAX_ADMIN_AUTH_FAILURES {
+                done = true;
+            }
+        } else if reply == "OK auth\n" {
+            auth_failures = 0;
+        }
         writer.write_all(reply.as_bytes()).await?;
         if done {
             break;
         }
     }
     Ok(())
+}
+
+/// Async wrapper around [`dispatch_admin_line`] that offloads blocking verbs
+/// (`reload`, `reload-token`, `selftest`) to Tokio's blocking thread pool.
+#[cfg(unix)]
+async fn dispatch_admin_line_async(
+    state: &AdminState,
+    authed: &mut bool,
+    line: &str,
+) -> (String, bool) {
+    let trimmed = line.trim();
+    let verb = trimmed
+        .split_once(char::is_whitespace)
+        .map(|(v, _)| v)
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    let is_blocking_verb = matches!(
+        verb.as_str(),
+        "reload"
+            | "reload-token"
+            | "token-reload"
+            | "reload_token"
+            | "token_reload"
+            | "selftest"
+            | "self-test"
+            | "self_test"
+    );
+    if is_blocking_verb && (!state.tokens.is_required() || *authed) {
+        let st = state.clone();
+        let line_owned = line.to_string();
+        let mut authed_copy = *authed;
+        return tokio::task::spawn_blocking(move || {
+            dispatch_admin_line(&st, &mut authed_copy, &line_owned)
+        })
+        .await
+        .unwrap_or_else(|e| (format!("ERR internal task failure: {e}\n"), false));
+    }
+    dispatch_admin_line(state, authed, line)
 }
 
 /// Process one admin protocol line. Returns `(reply, close_connection)`.
@@ -730,7 +986,10 @@ pub fn prometheus_text(state: &AdminState) -> String {
 }
 
 fn prom_label(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 fn format_cert(state: &AdminState) -> String {
@@ -767,6 +1026,7 @@ mod tests {
             started_at: now_start(),
             boot,
             upstream_health: Arc::new(UpstreamHealth::new()),
+            sandbox: None,
         }
     }
 
@@ -786,6 +1046,23 @@ mod tests {
             security_headers: Default::default(),
         };
         sample_state_with(cfg, AuditSink::disabled())
+    }
+
+    #[test]
+    fn prom_label_escapes_newlines_and_quotes() {
+        assert_eq!(prom_label("a\"b\\c\nd\re"), "a\\\"b\\\\c\\nd\\re");
+    }
+
+    #[test]
+    fn loopback_host_header_check() {
+        assert!(is_loopback_host_header("localhost"));
+        assert!(is_loopback_host_header("localhost:9100"));
+        assert!(is_loopback_host_header("127.0.0.1:9100"));
+        assert!(is_loopback_host_header("[::1]:9100"));
+        assert!(is_loopback_host_header("::1"));
+        assert!(!is_loopback_host_header("evil.example:9100"));
+        assert!(!is_loopback_host_header("192.168.1.10:9100"));
+        assert!(!is_loopback_host_header(""));
     }
 
     #[test]
@@ -935,7 +1212,6 @@ mod tests {
         use crate::limits::RateOutcome;
         use std::net::IpAddr;
         use std::thread;
-        use std::time::Duration;
 
         let limits = LimitsConfig {
             rate_limit_per_ip: 1,
@@ -1335,6 +1611,7 @@ upstream = "http://127.0.0.1:9"
             started_at: now_start(),
             boot,
             upstream_health: Arc::new(UpstreamHealth::new()),
+            sandbox: None,
         };
 
         // Point files at cert B and raise connection cap.
@@ -1398,6 +1675,7 @@ upstream = "http://127.0.0.1:9"
             started_at: now_start(),
             boot,
             upstream_health: Arc::new(UpstreamHealth::new()),
+            sandbox: None,
         };
 
         let toml_v2 = toml_v1.replace("127.0.0.1:18080", "127.0.0.1:18081");

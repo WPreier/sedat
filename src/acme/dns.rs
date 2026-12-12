@@ -21,10 +21,11 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderValue, Method, Request, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::rt::TokioExecutor;
@@ -35,6 +36,11 @@ use tracing::{debug, info};
 pub const CLOUDFLARE_TOKEN_ENV: &str = "SEDAT_CLOUDFLARE_API_TOKEN";
 /// Env override for webhook bearer token.
 pub const WEBHOOK_BEARER_ENV: &str = "SEDAT_DNS_WEBHOOK_BEARER";
+
+/// Per-call timeout for outbound DNS-01 provider HTTPS calls.
+const DNS_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Upper bound on DNS-01 HTTP response body bytes (prevents OOM on rogue/broken API).
+const DNS_HTTP_MAX_BODY: usize = 1024 * 1024;
 
 /// Async DNS-01 challenge provider.
 pub trait DnsProvider: Send + Sync {
@@ -115,15 +121,23 @@ impl DnsHttpTransport for HyperDnsTransport {
             let req = builder
                 .body(Full::new(Bytes::from(payload)))
                 .map_err(|e| e.to_string())?;
-            let resp = self.client.request(req).await.map_err(|e| e.to_string())?;
-            let status = resp.status().as_u16();
-            let collected = resp
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| e.to_string())?;
-            let text = String::from_utf8_lossy(collected.to_bytes().as_ref()).into_owned();
-            Ok((status, text))
+            tokio::time::timeout(DNS_HTTP_TIMEOUT, async {
+                let resp = self.client.request(req).await.map_err(|e| e.to_string())?;
+                let status = resp.status().as_u16();
+                let collected = Limited::new(resp.into_body(), DNS_HTTP_MAX_BODY)
+                    .collect()
+                    .await
+                    .map_err(|e| format!("DNS HTTP body: {e}"))?;
+                let text = String::from_utf8_lossy(collected.to_bytes().as_ref()).into_owned();
+                Ok((status, text))
+            })
+            .await
+            .map_err(|_| {
+                format!(
+                    "DNS HTTP request timed out after {}s",
+                    DNS_HTTP_TIMEOUT.as_secs()
+                )
+            })?
         })
     }
 }
@@ -486,6 +500,9 @@ pub struct WebhookDnsProvider {
     url: String,
     bearer: String,
     http: Arc<dyn DnsHttpTransport>,
+    /// Tokens presented by this provider per challenge FQDN so cleanup can
+    /// pass the exact token(s) back to the webhook.
+    tokens: tokio::sync::Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl WebhookDnsProvider {
@@ -505,6 +522,7 @@ impl WebhookDnsProvider {
             url,
             bearer,
             http: Arc::new(HyperDnsTransport::try_new_with_ca(ca_bundle)?),
+            tokens: tokio::sync::Mutex::default(),
         })
     }
 
@@ -518,6 +536,7 @@ impl WebhookDnsProvider {
             url: url.into(),
             bearer: bearer.into(),
             http,
+            tokens: tokio::sync::Mutex::default(),
         }
     }
 
@@ -573,23 +592,59 @@ impl DnsProvider for WebhookDnsProvider {
         domain: &'a str,
         token: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async move { self.post_action("present", domain, Some(token)).await })
+        Box::pin(async move {
+            let fqdn = challenge_fqdn(domain);
+            let mut tokens = self.tokens.lock().await;
+            let list = tokens.entry(fqdn).or_default();
+            if list.iter().any(|existing| existing == token) {
+                return Ok(());
+            }
+            self.post_action("present", domain, Some(token)).await?;
+            list.push(token.to_owned());
+            Ok(())
+        })
     }
 
     fn cleanup<'a>(
         &'a self,
         domain: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async move { self.post_action("cleanup", domain, None).await })
+        Box::pin(async move {
+            let fqdn = challenge_fqdn(domain);
+            let mut tokens = self.tokens.lock().await;
+            let Some(list) = tokens.get_mut(&fqdn) else {
+                return self.post_action("cleanup", domain, None).await;
+            };
+            let mut first_error = None;
+            let mut idx = 0;
+            while idx < list.len() {
+                let tok = list[idx].clone();
+                match self.post_action("cleanup", domain, Some(&tok)).await {
+                    Ok(()) => {
+                        list.swap_remove(idx);
+                    }
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        idx += 1;
+                    }
+                }
+            }
+            if let Some(err) = first_error {
+                return Err(err);
+            }
+            tokens.remove(&fqdn);
+            Ok(())
+        })
     }
 }
 
 fn truncate(s: &str, max: usize) -> String {
     let t = s.replace('\n', " ");
-    if t.len() <= max {
+    if t.chars().count() <= max {
         t
     } else {
-        format!("{}…", &t[..max])
+        let prefix: String = t.chars().take(max).collect();
+        format!("{prefix}…")
     }
 }
 
@@ -784,18 +839,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn webhook_present_posts_json() {
-        let http = MockHttp::new(vec![("hooks.example".into(), 204, String::new())]);
+    async fn webhook_present_and_cleanup_pass_token() {
+        let http = MockHttp::new(vec![
+            ("hooks.example".into(), 204, String::new()),
+            ("hooks.example".into(), 204, String::new()),
+        ]);
         let p =
             WebhookDnsProvider::with_transport("https://hooks.example/dns", "secret", http.clone());
         p.present("example.com", "tok").await.unwrap();
+        p.cleanup("example.com").await.unwrap();
         let log = http.log.lock().unwrap();
-        assert_eq!(log.len(), 1);
+        assert_eq!(log.len(), 2);
         assert_eq!(log[0].0, "POST");
-        let body = log[0].2.as_ref().unwrap();
-        assert!(body.contains("\"action\":\"present\""));
-        assert!(body.contains("\"token\":\"tok\""));
-        assert!(body.contains("_acme-challenge.example.com"));
+        let present_body = log[0].2.as_ref().unwrap();
+        assert!(present_body.contains("\"action\":\"present\""));
+        assert!(present_body.contains("\"token\":\"tok\""));
+        assert!(present_body.contains("_acme-challenge.example.com"));
+        let cleanup_body = log[1].2.as_ref().unwrap();
+        assert!(cleanup_body.contains("\"action\":\"cleanup\""));
+        assert!(cleanup_body.contains("\"token\":\"tok\""));
+    }
+
+    #[test]
+    fn truncate_handles_multibyte_utf8() {
+        let s = "äöü🚀hello";
+        let out = truncate(s, 4);
+        assert_eq!(out, "äöü🚀…");
+        assert_eq!(truncate("short", 10), "short");
     }
 
     #[tokio::test]

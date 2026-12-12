@@ -72,7 +72,7 @@ enabled = true
 [logging]
 level = "info"
 
-[embed]
+[embedded_docs]
 enabled = true
 
 [experimental]

@@ -25,8 +25,9 @@ use serde_json::json;
 
 use crate::admin::AdminState;
 use crate::config::{
-    is_allowlist_entry, parse_cidr, restart_required_keys, CURRENT_SCHEMA_VERSION,
+    is_allowlist_entry, is_cidr_entry, parse_cidr, restart_required_keys, CURRENT_SCHEMA_VERSION,
 };
+use crate::hardening::SandboxResult;
 use crate::proxy::encode_proxy_v2;
 use crate::tls::ensure_crypto_provider;
 
@@ -170,14 +171,14 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
     let state_dir = Path::new(&cfg.server.state_dir);
     checks.push(check(
         "state_dir",
-        state_dir.is_dir() || state_dir.exists(),
+        state_dir.is_dir(),
         format!("path={}", state_dir.display()),
     ));
 
     let sock = Path::new(&cfg.server.admin_socket);
     let sock_parent_ok = sock
         .parent()
-        .map(|p| p.as_os_str().is_empty() || p.exists() || p == Path::new("."))
+        .map(|p| p.as_os_str().is_empty() || p.is_dir() || p == Path::new("."))
         .unwrap_or(true);
     checks.push(check(
         "admin_socket_parent",
@@ -326,6 +327,28 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         ));
     }
 
+    if let Some(ref sb) = state.sandbox {
+        let (ok, detail) = match sb {
+            SandboxResult::Applied { landlock, seccomp } => {
+                let ll_ok = cfg.hardening.landlock != "required" || landlock == "applied";
+                let sc_ok = cfg.hardening.seccomp != "required" || seccomp.starts_with("bpf:");
+                (
+                    ll_ok && sc_ok,
+                    format!("applied landlock={landlock} seccomp={seccomp}"),
+                )
+            }
+            SandboxResult::Disabled => (
+                cfg.hardening.landlock != "required" && cfg.hardening.seccomp != "required",
+                "disabled".into(),
+            ),
+            SandboxResult::Skipped { reason } => (
+                cfg.hardening.landlock != "required" && cfg.hardening.seccomp != "required",
+                format!("skipped reason={reason}"),
+            ),
+        };
+        checks.push(check("hardening_runtime", ok, detail));
+    }
+
     checks.push(check_allowlists(&cfg));
     checks.extend(probe_upstreams(&cfg));
 
@@ -368,6 +391,7 @@ fn check_allowlists(cfg: &crate::config::SedatConfig) -> SelftestCheck {
     let mut bad = Vec::new();
     let mut n_proxy = 0usize;
     let mut n_up = 0usize;
+    let mut n_client = 0usize;
 
     if cfg.proxy_protocol.inbound_enabled {
         if cfg.proxy_protocol.inbound_allowlist.is_empty() {
@@ -399,6 +423,24 @@ fn check_allowlists(cfg: &crate::config::SedatConfig) -> SelftestCheck {
                     ));
                 }
             }
+            for e in &path.client_allowlist {
+                n_client += 1;
+                if !is_cidr_entry(e) {
+                    bad.push(format!(
+                        "client_allowlist host={} prefix={} unparseable `{e}`",
+                        host.host, path.prefix
+                    ));
+                }
+            }
+            for e in &path.client_denylist {
+                n_client += 1;
+                if !is_cidr_entry(e) {
+                    bad.push(format!(
+                        "client_denylist host={} prefix={} unparseable `{e}`",
+                        host.host, path.prefix
+                    ));
+                }
+            }
         }
     }
 
@@ -406,7 +448,7 @@ fn check_allowlists(cfg: &crate::config::SedatConfig) -> SelftestCheck {
         check(
             "allowlists",
             true,
-            format!("ok proxy_entries={n_proxy} upstream_entries={n_up}"),
+            format!("ok proxy_entries={n_proxy} upstream_entries={n_up} client_entries={n_client}"),
         )
     } else {
         check(
@@ -430,29 +472,36 @@ fn collect_upstream_targets(cfg: &crate::config::SedatConfig) -> Vec<UpstreamTar
     let mut seen = std::collections::HashSet::new();
     for host in &cfg.routes.hosts {
         for path in &host.paths {
-            if out.len() >= MAX_UPSTREAM_PROBES {
-                return out;
-            }
-            let Ok(uri) = path.upstream.parse::<http::Uri>() else {
-                continue;
+            let members: Vec<&str> = if path.upstreams.is_empty() {
+                vec![path.upstream.as_str()]
+            } else {
+                path.upstreams.iter().map(String::as_str).collect()
             };
-            let scheme = uri.scheme_str().unwrap_or("http");
-            let https = scheme.eq_ignore_ascii_case("https");
-            let Some(auth) = uri.authority() else {
-                continue;
-            };
-            let h = auth.host().to_string();
-            let port = auth.port_u16().unwrap_or(if https { 443 } else { 80 });
-            let key = format!("{h}:{port}:{https}");
-            if !seen.insert(key) {
-                continue;
+            for raw in members {
+                if out.len() >= MAX_UPSTREAM_PROBES {
+                    return out;
+                }
+                let Ok(uri) = raw.parse::<http::Uri>() else {
+                    continue;
+                };
+                let scheme = uri.scheme_str().unwrap_or("http");
+                let https = scheme.eq_ignore_ascii_case("https");
+                let Some(auth) = uri.authority() else {
+                    continue;
+                };
+                let h = auth.host().to_string();
+                let port = auth.port_u16().unwrap_or(if https { 443 } else { 80 });
+                let key = format!("{h}:{port}:{https}");
+                if !seen.insert(key) {
+                    continue;
+                }
+                out.push(UpstreamTarget {
+                    label: format!("{}{} -> {}", host.host, path.prefix, raw),
+                    host: h,
+                    port,
+                    https,
+                });
             }
-            out.push(UpstreamTarget {
-                label: format!("{}{} -> {}", host.host, path.prefix, path.upstream),
-                host: h,
-                port,
-                https,
-            });
         }
     }
     out
@@ -643,6 +692,7 @@ mod tests {
             started_at: now_start(),
             boot,
             upstream_health: Arc::new(crate::proxy::UpstreamHealth::new()),
+            sandbox: None,
         }
     }
 
@@ -678,6 +728,32 @@ mod tests {
         assert!(reply.contains("PASS restart_required"));
         assert!(reply.contains("PASS upstream_tcp"));
         assert!(reply.contains("PASS upstream_tls_alpn"));
+    }
+
+    #[test]
+    fn selftest_fails_when_state_dir_is_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not_a_dir");
+        std::fs::write(&file, b"x").unwrap();
+        let mut cfg = SedatConfig {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            server: Default::default(),
+            tls: Default::default(),
+            acme: Default::default(),
+            routes: Default::default(),
+            proxy_protocol: Default::default(),
+            limits: Default::default(),
+            embedded_docs: Default::default(),
+            experimental: Default::default(),
+            logging: Default::default(),
+            hardening: Default::default(),
+            security_headers: Default::default(),
+        };
+        cfg.server.state_dir = file.to_string_lossy().into();
+        cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
+        let state = state_with_cfg(cfg);
+        let report = run_selftest(&state);
+        assert!(report.failed_names().contains(&"state_dir".into()));
     }
 
     #[test]

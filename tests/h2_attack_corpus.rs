@@ -13,11 +13,19 @@
 // limitations under the License.
 //! HTTP/2 Continuations / HPACK-bomb negative corpus (beyond hyper defaults).
 //!
-//! These tests craft raw TLS+h2 frames. Success = connection closed / no panic,
-//! not that a particular status code is returned.
+//! These tests craft raw TLS+h2 frames, assert that the server actively rejects
+//! or closes the abusive connection without hanging, and verify that a fresh
+//! HTTP/2 request still succeeds afterwards.
 
+use std::convert::Infallible;
 use std::time::Duration;
 
+use bytes::Bytes;
+use http_body_util::Full;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
 use sedat::config::{
     HostRoute, PathRoute, ProxyProtocolConfig, RoutesConfig, SedatConfig, ServerConfig, TlsConfig,
 };
@@ -27,7 +35,44 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 
-fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
+const H2_FLAG_END_STREAM: u8 = 0x01;
+const H2_FLAG_END_HEADERS: u8 = 0x04;
+const H2_FRAME_HEADERS: u8 = 0x01;
+const H2_FRAME_RST_STREAM: u8 = 0x03;
+const H2_FRAME_SETTINGS: u8 = 0x04;
+const H2_FRAME_GOAWAY: u8 = 0x07;
+const H2_FRAME_CONTINUATION: u8 = 0x09;
+
+async fn spawn_upstream() -> String {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = up.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let io = TokioIo::new(s);
+                let _ = http1::Builder::new()
+                    .serve_connection(
+                        io,
+                        service_fn(|_req: Request<hyper::body::Incoming>| async {
+                            Ok::<_, Infallible>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .body(Full::new(Bytes::from_static(b"ok")))
+                                    .unwrap(),
+                            )
+                        }),
+                    )
+                    .await;
+            });
+        }
+    });
+    format!("http://{up_addr}")
+}
+
+fn h2_cfg(listen_hint: &str, upstream: &str) -> (SedatConfig, TlsState) {
     let (cert, key) = tls::generate_self_signed("localhost").unwrap();
     let sc = tls::server_config_from_pem(&cert, &key).unwrap();
     let tls_state = TlsState::new(sc);
@@ -50,7 +95,7 @@ fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
                 host: "localhost".into(),
                 paths: vec![PathRoute {
                     prefix: "/".into(),
-                    upstream: "http://127.0.0.1:9".into(),
+                    upstream: upstream.into(),
                     ..Default::default()
                 }],
             }],
@@ -61,6 +106,8 @@ fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
             l.max_header_bytes = 4096;
             l.max_headers = 32;
             l.request_timeout_secs = 2;
+            // Disable IP ban here so the post-attack health check from 127.0.0.1 succeeds.
+            l.ban_threshold = 0;
             l
         },
         embedded_docs: Default::default(),
@@ -73,12 +120,13 @@ fn h2_cfg(listen_hint: &str) -> (SedatConfig, TlsState) {
 }
 
 async fn spawn_https() -> (std::net::SocketAddr, Vec<u8>, Vec<u8>) {
+    let upstream = spawn_upstream().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (cert, key) = tls::generate_self_signed("localhost").unwrap();
     let sc = tls::server_config_from_pem(&cert, &key).unwrap();
     let tls_state = TlsState::new(sc);
-    let (cfg, _) = h2_cfg(&addr.to_string());
+    let (cfg, _) = h2_cfg(&addr.to_string(), &upstream);
     let state = ProxyState::new(cfg);
     tokio::spawn(async move {
         let _ = tls::serve_https(listener, state, tls_state).await;
@@ -107,11 +155,10 @@ async fn tls_client(addr: std::net::SocketAddr) -> tokio_rustls::client::TlsStre
 
     sedat::tls::ensure_crypto_provider();
     // Accept self-signed for corpus tests.
-    let config = ClientConfig::builder()
+    let mut config = ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerifier))
         .with_no_client_auth();
-    let mut config = config;
     config.alpn_protocols = vec![b"h2".to_vec()];
     let connector = TlsConnector::from(Arc::new(config));
     let tcp = TcpStream::connect(addr).await.unwrap();
@@ -159,6 +206,75 @@ impl rustls::client::danger::ServerCertVerifier for NoVerifier {
     }
 }
 
+/// Drain frames from an attacked H2 connection until the server sends GOAWAY,
+/// RST_STREAM, an error response, EOF, or TCP reset. Fails if the server hangs.
+async fn assert_h2_rejects_or_closes(tls: &mut tokio_rustls::client::TlsStream<TcpStream>) {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 512];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            panic!(
+                "server neither closed nor sent GOAWAY/RST_STREAM within 3s (read {} bytes)",
+                data.len()
+            );
+        }
+        match tokio::time::timeout(remaining, tls.read(&mut chunk)).await {
+            Err(_) => {
+                panic!(
+                    "server neither closed nor sent GOAWAY/RST_STREAM within 3s (read {} bytes)",
+                    data.len()
+                );
+            }
+            Ok(Ok(0)) | Ok(Err(_)) => return, // clean close or TCP reset
+            Ok(Ok(n)) => {
+                data.extend_from_slice(&chunk[..n]);
+                // Parse complete H2 frames in buffer; ignore initial SETTINGS/WINDOW_UPDATE.
+                let mut offset = 0usize;
+                while data.len().saturating_sub(offset) >= 9 {
+                    let len = ((data[offset] as usize) << 16)
+                        | ((data[offset + 1] as usize) << 8)
+                        | (data[offset + 2] as usize);
+                    let ty = data[offset + 3];
+                    if data.len() - offset < 9 + len {
+                        break;
+                    }
+                    if ty == H2_FRAME_GOAWAY || ty == H2_FRAME_RST_STREAM || ty == H2_FRAME_HEADERS
+                    {
+                        return;
+                    }
+                    offset += 9 + len;
+                }
+            }
+        }
+    }
+}
+
+/// Prove the server is still healthy after the attack by completing a valid H2 request.
+async fn assert_h2_still_serves_valid_request(addr: std::net::SocketAddr) {
+    let tls = tls_client(addr).await;
+    let (mut send_request, conn) = h2::client::handshake(tls)
+        .await
+        .expect("fresh H2 handshake after attack");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .method("GET")
+        .uri("https://localhost/")
+        .body(())
+        .unwrap();
+    let (resp_fut, _stream) = send_request
+        .send_request(req, true)
+        .expect("send valid H2 request");
+    let resp = tokio::time::timeout(Duration::from_secs(3), resp_fut)
+        .await
+        .expect("valid H2 response timed out")
+        .expect("valid H2 response failed");
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn continuation_flood_closes_or_rejects() {
     let (addr, _, _) = spawn_https().await;
@@ -168,37 +284,52 @@ async fn continuation_flood_closes_or_rejects() {
     tls.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
         .await
         .unwrap();
-    tls.write_all(&h2_frame(0x4, 0, 0, &[])).await.unwrap(); // SETTINGS
+    tls.write_all(&h2_frame(H2_FRAME_SETTINGS, 0, 0, &[]))
+        .await
+        .unwrap();
 
-    // HEADERS without END_HEADERS, then many CONTINUATION frames (bomb shape).
-    // Minimal HPACK: indexed :method GET (0x82), :scheme https (0x87), :path / (0x84),
-    // :authority localhost — use literal for authority.
+    // HEADERS with END_STREAM (0x01) and WITHOUT END_HEADERS (0x04), followed by
+    // a CONTINUATION flood (true CVE-2024-27316 / CONTINUATION-bomb shape).
     let mut headers_payload = vec![0x82, 0x87, 0x84];
-    // Literal Header Field without Indexing — :authority
     headers_payload.push(0x00); // literal without indexing, new name
     headers_payload.push(0x0a); // name len
     headers_payload.extend_from_slice(b":authority");
     headers_payload.push(0x09);
     headers_payload.extend_from_slice(b"localhost");
-    tls.write_all(&h2_frame(0x1, 0x04, 1, &headers_payload))
-        .await
-        .unwrap(); // HEADERS, END_STREAM, no END_HEADERS
+    tls.write_all(&h2_frame(
+        H2_FRAME_HEADERS,
+        H2_FLAG_END_STREAM,
+        1,
+        &headers_payload,
+    ))
+    .await
+    .unwrap();
 
     let junk = vec![0u8; 1024];
+    let mut closed_early = false;
     for _ in 0..64 {
-        tls.write_all(&h2_frame(0x9, 0x00, 1, &junk)).await.unwrap(); // CONTINUATION
+        if tls
+            .write_all(&h2_frame(H2_FRAME_CONTINUATION, 0x00, 1, &junk))
+            .await
+            .is_err()
+        {
+            closed_early = true;
+            break;
+        }
     }
-    // Final CONTINUATION with END_HEADERS
-    tls.write_all(&h2_frame(0x9, 0x04, 1, &junk)).await.unwrap();
+    if !closed_early {
+        let _ = tls
+            .write_all(&h2_frame(
+                H2_FRAME_CONTINUATION,
+                H2_FLAG_END_HEADERS,
+                1,
+                &junk,
+            ))
+            .await;
+        assert_h2_rejects_or_closes(&mut tls).await;
+    }
 
-    let mut buf = [0u8; 256];
-    let result = tokio::time::timeout(Duration::from_secs(3), tls.read(&mut buf)).await;
-    // Connection reset, EOF, GOAWAY/error frame, or timeout after server drop — all OK.
-    match result {
-        Ok(Ok(0)) | Err(_) => {}
-        Ok(Ok(_)) => {}
-        Ok(Err(_)) => {}
-    }
+    assert_h2_still_serves_valid_request(addr).await;
 }
 
 #[tokio::test]
@@ -208,9 +339,11 @@ async fn oversized_single_headers_frame_handled() {
     tls.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
         .await
         .unwrap();
-    tls.write_all(&h2_frame(0x4, 0, 0, &[])).await.unwrap();
+    tls.write_all(&h2_frame(H2_FRAME_SETTINGS, 0, 0, &[]))
+        .await
+        .unwrap();
 
-    // One huge HEADERS payload (HPACK bomb-ish literal).
+    // One huge HEADERS payload exceeding configured max_header_bytes / max_headers.
     let mut payload = vec![0x82, 0x87, 0x84];
     for i in 0..200 {
         let name = format!("x-bomb-{i}");
@@ -221,10 +354,17 @@ async fn oversized_single_headers_frame_handled() {
         payload.push(val.len() as u8);
         payload.extend_from_slice(val.as_bytes());
     }
-    tls.write_all(&h2_frame(0x1, 0x05, 1, &payload))
-        .await
-        .unwrap(); // END_STREAM | END_HEADERS
+    let write_res = tls
+        .write_all(&h2_frame(
+            H2_FRAME_HEADERS,
+            H2_FLAG_END_STREAM | H2_FLAG_END_HEADERS,
+            1,
+            &payload,
+        ))
+        .await;
+    if write_res.is_ok() {
+        assert_h2_rejects_or_closes(&mut tls).await;
+    }
 
-    let mut buf = [0u8; 256];
-    let _ = tokio::time::timeout(Duration::from_secs(3), tls.read(&mut buf)).await;
+    assert_h2_still_serves_valid_request(addr).await;
 }

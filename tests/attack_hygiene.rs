@@ -357,21 +357,42 @@ async fn slowloris_connection_times_out() {
     let addr = spawn_proxy(test_config(&upstream, limits)).await;
 
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    // Send incomplete headers slowly — connection should be dropped by timeout.
+    // Send incomplete headers slowly — connection must be dropped by server timeout.
     stream
         .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n")
         .await
         .unwrap();
-    let mut buf = [0u8; 64];
-    let result = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf)).await;
-    match result {
-        Ok(Ok(0)) | Err(_) => {} // EOF or our wait timed out after server closed
-        Ok(Ok(n)) => {
-            // Server may close without data; any partial response is also fine.
-            let _ = n;
+    let mut buf = [0u8; 256];
+    let read = tokio::time::timeout(Duration::from_secs(4), stream.read(&mut buf))
+        .await
+        .expect("server must close slowloris connection before test timeout");
+    match read {
+        Ok(0) | Err(_) => {} // EOF or TCP reset from server idle timeout
+        Ok(n) => {
+            let resp = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                resp.contains("408") || resp.contains("400"),
+                "unexpected non-timeout response to incomplete slowloris request: {resp}"
+            );
         }
-        Ok(Err(_)) => {}
     }
+
+    // Server must still accept and serve a normal request afterwards.
+    let mut healthy = TcpStream::connect(addr).await.unwrap();
+    healthy
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut ok_buf = vec![0u8; 512];
+    let n = tokio::time::timeout(Duration::from_secs(2), healthy.read(&mut ok_buf))
+        .await
+        .expect("healthy request after slowloris timed out")
+        .unwrap();
+    let ok_resp = String::from_utf8_lossy(&ok_buf[..n]);
+    assert!(
+        ok_resp.contains("200 OK"),
+        "expected 200 OK after slowloris cleanup, got {ok_resp}"
+    );
 }
 
 #[tokio::test]

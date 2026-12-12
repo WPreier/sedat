@@ -45,7 +45,7 @@ RestrictSUIDSGID=true
 LockPersonality=true
 ReadWritePaths=/var/lib/sedat /run/sedat
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN
 
 # --- cgroup resource limits (P10.10) ---
 # Sized for default limits.max_connections=1024 (see docs/phases/P11_05_limits_cgroup_sizing.md):

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::{Method, Request, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::rt::TokioExecutor;
@@ -26,6 +26,11 @@ use super::ari::{
     directory_renewal_info_url, parse_renewal_info_json, parse_retry_after,
     renewal_info_request_url, AriInfo,
 };
+
+/// Timeout for ACME directory / ARI GET requests.
+const ARI_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Upper bound on directory / ARI response body bytes.
+const ARI_HTTP_MAX_BODY: usize = 1024 * 1024;
 
 /// Fetch ACME directory and return the `renewalInfo` base URL if present.
 pub async fn fetch_renewal_info_base(directory_url: &str) -> Result<Option<String>, String> {
@@ -82,22 +87,25 @@ async fn http_get(
         .header(http::header::USER_AGENT, "sedat-acme-ari/0.1")
         .body(Full::new(Bytes::new()))
         .map_err(|e| e.to_string())?;
-    let rsp = client
-        .request(req)
-        .await
-        .map_err(|e| format!("ARI GET: {e}"))?;
-    let status = rsp.status();
-    let retry = rsp
-        .headers()
-        .get(http::header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let body_bytes = rsp
-        .into_body()
-        .collect()
-        .await
-        .map_err(|e| format!("ARI body: {e}"))?
-        .to_bytes();
-    let body = String::from_utf8_lossy(&body_bytes).into_owned();
-    Ok((status, retry, body))
+    tokio::time::timeout(ARI_HTTP_TIMEOUT, async {
+        let rsp = client
+            .request(req)
+            .await
+            .map_err(|e| format!("ARI GET: {e}"))?;
+        let status = rsp.status();
+        let retry = rsp
+            .headers()
+            .get(http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let body_bytes = Limited::new(rsp.into_body(), ARI_HTTP_MAX_BODY)
+            .collect()
+            .await
+            .map_err(|e| format!("ARI body: {e}"))?
+            .to_bytes();
+        let body = String::from_utf8_lossy(&body_bytes).into_owned();
+        Ok((status, retry, body))
+    })
+    .await
+    .map_err(|_| format!("ARI GET timed out after {}s", ARI_HTTP_TIMEOUT.as_secs()))?
 }

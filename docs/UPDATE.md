@@ -55,15 +55,15 @@ cargo build --release
 # cargo build --release --features http3
 ```
 
-### Beispiel: `kmbhelp` (Prod-Lab, `192.168.36.55`)
+### Beispiel: `edge-01` (Prod-Lab, `192.0.2.10`)
 
 Clone unter `/opt/sedat`, Binary `/usr/local/bin/sedat`, Config
 `/etc/sedat/sedat.toml`. nginx hält dort **80/443**; SeDat nutzt Ausweichports
 (z. B. `:81`). Zwei Prozesse / Template-Unit: **[MULTI_INSTANCE.md](MULTI_INSTANCE.md)**
-Abschnitt „Praxis: zwei Prozesse auf kmbhelp“.
+Abschnitt „Praxis: zwei Prozesse auf `edge-01`“.
 
 ```bash
-ssh root@192.168.36.55        # Host kmbhelp.kmbcloud.at
+ssh root@192.0.2.10           # Host edge-01.example.com
 cd /opt/sedat
 git fetch origin && git checkout main && git pull --ff-only origin main
 cargo build --release
@@ -77,14 +77,14 @@ sedat --version
 systemctl status sedat --no-pager
 ```
 
-### Beispiel: `bmdhelp` auf ppclmt2
+### Beispiel: Non-Root-Service-User (`appuser` auf `edge-02`)
 
-Account `bmdhelp`, Arbeitsbaum typisch unter `/var/lib/bmdhelp` (Clone von SeDat
+Account `appuser`, Arbeitsbaum typisch unter `/var/lib/appuser` (Clone von SeDat
 dort bzw. Unterverzeichnis `sedat` — Pfad anpassen):
 
 ```bash
-ssh bmdhelp@192.168.191.130   # ppclmt2
-cd /var/lib/bmdhelp/sedat     # oder wo der Clone liegt
+ssh appuser@198.51.100.20     # Host edge-02.example.com
+cd /var/lib/appuser/sedat     # oder wo der Clone liegt
 git fetch origin && git checkout main && git pull --ff-only origin main
 cargo build --release
 # Binary/Dienst wie unten stop → install → start (oder Docker Compose neu bauen)

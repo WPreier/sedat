@@ -14,7 +14,8 @@
 //! E8 / P13.1 — HTTP/3 (QUIC) attack corpus (mirror of P09.4 H2 corpus).
 //!
 //! **Not** a multi-GB archive: programmatic, capped runtime, tiny disk.
-//! Success = listener closes / limits without harness panic or OOM.
+//! Success = listener enforces limits, survives malformed traffic, and continues
+//! accepting legitimate connections afterwards.
 //!
 //! ```text
 //! cargo test --features http3 --test h3_attack_corpus
@@ -48,10 +49,10 @@ mod corpus {
     use tokio::time::timeout;
 
     /// Hard caps — keep Docker CI fast and disk/RAM tiny.
-    const MAX_FLOOD_CONNECTIONS: usize = 24;
+    const MAX_FLOOD_CONNECTIONS: usize = 16;
     const SERVER_MAX_H3_CONN: usize = 4;
     const SERVER_MAX_H3_STREAMS: usize = 8;
-    const TEST_TIMEOUT: Duration = Duration::from_secs(8);
+    const TEST_TIMEOUT: Duration = Duration::from_secs(10);
     const UDP_JUNK_PACKETS: usize = 64;
     const UDP_JUNK_SIZE: usize = 1200;
 
@@ -168,28 +169,49 @@ mod corpus {
         let endpoint = quic_client();
 
         let run = async {
-            let mut ok_or_reject = 0usize;
+            // Open more concurrent connections than SERVER_MAX_H3_CONN and keep them alive.
+            let mut active = Vec::new();
+            let mut rejected = 0usize;
             for _ in 0..MAX_FLOOD_CONNECTIONS {
                 match timeout(
-                    Duration::from_secs(2),
+                    Duration::from_millis(600),
                     endpoint.connect(addr, "localhost").unwrap(),
                 )
                 .await
                 {
-                    Ok(Ok(conn)) => {
-                        ok_or_reject += 1;
-                        // Experimental listener closes promptly; drain.
-                        let _ = timeout(Duration::from_millis(200), conn.closed()).await;
-                    }
-                    Ok(Err(_)) | Err(_) => {
-                        ok_or_reject += 1; // reject / timeout under pressure is OK
-                    }
+                    Ok(Ok(conn)) => active.push(conn),
+                    Ok(Err(_)) | Err(_) => rejected += 1,
                 }
             }
-            assert_eq!(
-                ok_or_reject, MAX_FLOOD_CONNECTIONS,
-                "every attempt must settle (accept or reject) without panic"
+            assert!(
+                !active.is_empty(),
+                "at least one legitimate QUIC connection should succeed"
             );
+            assert!(
+                rejected > 0,
+                "expected server H3 connection cap ({SERVER_MAX_H3_CONN}) to reject excess connections (accepted={}, rejected={rejected})",
+                active.len()
+            );
+            assert!(
+                active.len() <= SERVER_MAX_H3_CONN,
+                "active connections ({}) exceeded SERVER_MAX_H3_CONN ({SERVER_MAX_H3_CONN})",
+                active.len()
+            );
+
+            // Release all held connections and verify server recovers cleanly.
+            for conn in active {
+                conn.close(0u32.into(), b"release");
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+
+            let recovery = timeout(
+                Duration::from_secs(2),
+                endpoint.connect(addr, "localhost").unwrap(),
+            )
+            .await
+            .expect("recovery connect timed out")
+            .expect("server must accept fresh QUIC connection after flood release");
+            recovery.close(0u32.into(), b"done");
         };
 
         timeout(TEST_TIMEOUT, run)
@@ -207,14 +229,17 @@ mod corpus {
             for _ in 0..UDP_JUNK_PACKETS {
                 let _ = sock.send_to(&junk, addr).await;
             }
-            // Brief soak — server must still be alive enough to accept a real handshake attempt.
+            // Brief soak — server must stay alive and accept a real QUIC handshake.
             tokio::time::sleep(Duration::from_millis(100)).await;
             let endpoint = quic_client();
-            let _ = timeout(
+            let conn = timeout(
                 Duration::from_secs(2),
                 endpoint.connect(addr, "localhost").unwrap(),
             )
-            .await;
+            .await
+            .expect("post-junk QUIC connect timed out")
+            .expect("server must still accept QUIC after UDP junk flood");
+            conn.close(0u32.into(), b"done");
             endpoint.close(0u32.into(), b"done");
         };
         timeout(TEST_TIMEOUT, run)
@@ -227,19 +252,34 @@ mod corpus {
         let addr = spawn_h3().await;
         let endpoint = quic_client();
         let run = async {
-            let connecting = endpoint.connect(addr, "localhost").unwrap();
-            match timeout(Duration::from_secs(3), connecting).await {
-                Ok(Ok(conn)) => {
-                    // Storm bi-directional opens; server may close anytime.
-                    for _ in 0..32 {
-                        let _ = conn.open_bi().await;
-                    }
-                    let _ = timeout(Duration::from_millis(300), conn.closed()).await;
-                }
-                _ => {
-                    // Handshake failed / limited — still a valid defensive outcome.
+            let conn = timeout(
+                Duration::from_secs(3),
+                endpoint.connect(addr, "localhost").unwrap(),
+            )
+            .await
+            .expect("initial QUIC handshake timed out")
+            .expect("initial QUIC handshake failed");
+            // Storm bi-directional opens past SERVER_MAX_H3_STREAMS; server must not panic.
+            for _ in 0..32 {
+                if timeout(Duration::from_millis(50), conn.open_bi())
+                    .await
+                    .is_err()
+                {
+                    break;
                 }
             }
+            conn.close(0u32.into(), b"storm-done");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            // Server remains responsive to a fresh connection afterwards.
+            let healthy = timeout(
+                Duration::from_secs(2),
+                endpoint.connect(addr, "localhost").unwrap(),
+            )
+            .await
+            .expect("post-storm connect timed out")
+            .expect("server must accept connection after stream storm");
+            healthy.close(0u32.into(), b"done");
         };
         timeout(TEST_TIMEOUT, run)
             .await
