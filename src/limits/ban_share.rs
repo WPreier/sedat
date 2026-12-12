@@ -100,6 +100,7 @@ impl CrossProcessLock {
             .create(true)
             .read(true)
             .write(true)
+            .truncate(false)
             .mode(0o600)
             .open(lock_path)?;
         // SAFETY: fd is a valid open descriptor owned by `file`.

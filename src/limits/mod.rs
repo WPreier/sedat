@@ -381,9 +381,12 @@ impl Limiter {
                 if limits.ban_extend_while_banned && ban_secs > 0 {
                     let new_until = now + Duration::from_secs(ban_secs);
                     st.banned_until = Some(new_until);
-                    let share_due = st.last_share_publish.is_none_or(|t| {
-                        now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
-                    });
+                    let share_due = match st.last_share_publish {
+                        None => true,
+                        Some(t) => {
+                            now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
+                        }
+                    };
                     if share_due {
                         st.last_share_publish = Some(now);
                         publish_until = Some(new_until);
@@ -558,9 +561,12 @@ impl Limiter {
                 if limits.ban_extend_while_banned {
                     let new_until = now + Duration::from_secs(ban_secs);
                     st.banned_until = Some(new_until);
-                    let share_due = st.last_share_publish.is_none_or(|t| {
-                        now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
-                    });
+                    let share_due = match st.last_share_publish {
+                        None => true,
+                        Some(t) => {
+                            now.duration_since(t) >= Duration::from_secs(BAN_SHARE_EXTEND_MIN_SECS)
+                        }
+                    };
                     if share_due {
                         st.last_share_publish = Some(now);
                         publish_until = Some(new_until);
