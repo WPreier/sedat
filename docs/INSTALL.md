@@ -15,220 +15,188 @@ limitations under the License.
 -->
 # SeDat — Sovereign European Application Platform
 
-## Installationsanleitung
+## Installation
 
-Primärplattform: **Linux**. Entwicklung auch über **WSL2** oder **Docker**.
-Windows nativ ist nur Build/Test best-effort (kein Privilege-Drop / systemd /
-Landlock). Siehe [DEV_SETUP.md](DEV_SETUP.md).
+Zielplattform ist **Linux** (systemd oder Docker). Entwicklung unter Windows:
+siehe [DEV_SETUP.md](DEV_SETUP.md) (WSL2 / Docker).  
+Für Updates einer bestehenden Installation: [UPDATE.md](UPDATE.md).  
+Bei Problemen während oder nach der Installation: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-Verwandt: [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md) ·
-[CONFIG.md](CONFIG.md) · [IMPRESSUM.md](IMPRESSUM.md) · Beispiel
-[examples/config/full.example.toml](../examples/config/full.example.toml).
-
-**Hersteller:** Ing. Wolfgang Preier, Penguin Power Communication,
-Sportplatzgasse 3, 7441 Pilgersdorf · +43 664 8585826 · preier@ppc.at ·
-https://ppc.at · Co-Autor: Cursor (Auto / Composer).
+---
 
 ## Voraussetzungen
 
-| Tool | Zweck |
-|------|--------|
-| **Rust** (rustup, stable ≥ 1.75) | Build aus Quellcode |
-| **git** | Repository |
-| **systemd** (Prod) | Unit `deploy/sedat.service` |
-| **Docker** (optional) | CI-Parität, Mock-Seda, Pebble |
-| **socat** (optional) | Admin-Socket (`health` / `ready` / `selftest`) |
+| Komponente | Linux (Build aus Source) | Linux (fertiges Binary) | Docker |
+|------------|--------------------------|-------------------------|--------|
+| Betriebssystem | Linux (Kernel >= 5.13 für Landlock empfohlen) | Linux (passende glibc) | Linux / WSL2 |
+| Rust Toolchain | `rustup` (MSRV **1.75**, empfohlen aktuell stabil) | — | — |
+| Build-Werkzeuge | `cmake`, `gcc`/`build-essential`, `pkg-config` (`aws-lc-rs` braucht `cmake`) | — | Docker Engine / Compose |
+| Hilfstools (Betrieb) | `socat` oder `nc` (Admin-Socket), `openssl` (TLS-Prüfung) | `socat` / `nc` | — |
 
-Rust installieren (Linux/WSL):
+Auf Debian/Ubuntu Build-Abhängigkeiten installieren:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source "$HOME/.cargo/env"
-rustc --version
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config git socat ca-certificates
 ```
 
-## Build aus Quellcode
+---
+
+## Variante A — Linux mit systemd (empfohlen für Produktion)
+
+### 1. Bauen
 
 ```bash
 git clone https://github.com/WPreier/sedat.git
 cd sedat
-cargo test
 cargo build --release
-# Binary: target/release/sedat
 ```
 
-HTTP/3 (optional Feature):
+Mit experimentellem HTTP/3 (optional):
 
 ```bash
 cargo build --release --features http3
 ```
 
-Docker-Image:
+Binary installieren:
 
 ```bash
-docker build -f deploy/Dockerfile -t sedat:local .
+sudo install -m 0755 target/release/sedat /usr/local/bin/sedat
+sedat --version
 ```
 
-## Erste Konfiguration
-
-1. Default-TOML erzeugen und aktivieren:
+### 2. Systembenutzer und Verzeichnisse
 
 ```bash
-./target/release/sedat --config ./sedat.toml --resetconfig
-./target/release/sedat --config ./sedat.toml --validate
+sudo useradd --system --home-dir /var/lib/sedat --shell /usr/sbin/nologin sedat
+sudo install -d -o root -g root -m 0755 /etc/sedat
+sudo install -d -o sedat -g sedat -m 0750 /var/lib/sedat
+sudo install -d -o sedat -g sedat -m 0750 /run/sedat
 ```
 
-2. Für Produktion die annotierte Vorlage nutzen und anpassen:
-
-- [examples/config/full.example.toml](../examples/config/full.example.toml)
-- Kurz: [examples/config/good.toml](../examples/config/good.toml)
-
-3. Mindestens setzen:
-
-- `server.listen` / `listen_tls` / ggf. `http_redirect_listen`
-- `server.state_dir` (Persistent, z. B. `/var/lib/sedat`)
-- `server.admin_socket` (z. B. `/run/sedat/admin.sock` oder unter `state_dir`)
-- `[[routes.hosts]]` + Upstream (privates Netz, `http://…` empfohlen)
-- Linux: `server.user` / `server.group` für Privilege-Drop nach Bind
-- TLS: entweder `[tls]` mit Dateien **oder** `[acme]` DNS-01 (Staging zuerst)
-
-## Verzeichnisse & Rechte (Linux)
-
-Beispiel-Layout:
-
-```text
-/etc/sedat/sedat.toml          # User-Config (root:sedat, 0640)
-/var/lib/sedat/                # state_dir (active config, ACME, Audit)
-/run/sedat/admin.sock          # Admin-Unix-Socket
-/usr/local/bin/sedat           # Binary
-```
+Optional für Gruppen-Zugriff auf den Admin-Socket (`server.admin_group`, Modus `0660` statt `0600`):
 
 ```bash
-sudo useradd --system --home /var/lib/sedat --shell /usr/sbin/nologin sedat
-sudo mkdir -p /etc/sedat /var/lib/sedat /run/sedat
-sudo cp target/release/sedat /usr/local/bin/sedat
+sudo groupadd --system sedat-admin
+sudo usermod -aG sedat-admin <operator-user>
+```
+
+### 3. Konfiguration anlegen und prüfen
+
+Als Vorlage dient [examples/config/full.example.toml](../examples/config/full.example.toml)
+(oder einmalig `sudo sedat --config /etc/sedat/sedat.toml --resetconfig`):
+
+```bash
 sudo cp examples/config/full.example.toml /etc/sedat/sedat.toml
-# … TOML anpassen …
-sudo chown -R root:sedat /etc/sedat
-sudo chmod 640 /etc/sedat/sedat.toml
-sudo chown -R sedat:sedat /var/lib/sedat
+sudo chmod 0640 /etc/sedat/sedat.toml
+sudo chown root:sedat /etc/sedat/sedat.toml
+sudo $EDITOR /etc/sedat/sedat.toml
 ```
 
-`StateDirectory=sedat` setzt `/var/lib/sedat` bei jedem Start wieder auf
-`root:root`. SeDat gibt vor dem Privilege-Drop nur dieses Verzeichnis an
-`server.user` / `server.group`. Dateien darin, etwa ein Ban-Share-Secret,
-bleiben unverändert.
-
-TLS startet immer. Ohne `tls.cert_path` und `tls.key_path` verwendet SeDat
-`state_dir/cert.pem` und `state_dir/key.pem`. Fehlen beide, schreibt SeDat
-das mitgelieferte selbstsignierte Zertifikat für `sedat.ppc.at` dorthin.
-Fehlt nur eine der beiden Dateien, bricht der Start mit dem Pfad ab.
-
-In der TOML:
-
-```toml
-[server]
-user = "sedat"
-group = "sedat"
-state_dir = "/var/lib/sedat"
-# Prefer under state_dir (Landlock-friendly), or /run/sedat with v0.2.3+
-admin_socket = "/var/lib/sedat/admin.sock"
-# admin_socket = "/run/sedat/admin.sock"
-```
-
-SeDat bindet zuerst (ggf. als root / mit `CAP_NET_BIND_SERVICE`) und droppt
-danach auf `user`/`group`. Sandbox: `[hardening] landlock/seccomp = "auto"`.
-
-## systemd
-
-Units: [`deploy/sedat.service`](../deploy/sedat.service) (80+443) und optional
-[`deploy/sedat@.service`](../deploy/sedat@.service) für weitere Ports — siehe
-[MULTI_INSTANCE.md](MULTI_INSTANCE.md).
+Mindestens anpassen:
+- `[server]`: `listen`, `listen_tls`, `http_redirect_listen`, `user = "sedat"`, `group = "sedat"`, `state_dir = "/var/lib/sedat"`, `admin_socket = "/run/sedat/admin.sock"`.
+- `[[routes.hosts]]`: eigene Domains und erreichbare Upstreams (z. B. Seda).
+- `[tls]` / `[acme]`: ohne statisches Zertifikatspaar startet SeDat mit dem mitgelieferten Bootstrap-Zertifikat (`sedat.ppc.at`), bis ACME oder eigene PEM-Dateien greifen. Für Let’s Encrypt zuerst `directory = "staging"` testen ([ACME_DNS01.md](ACME_DNS01.md)).
+- `[server]` Admin-Token: für Produktion ein zufälliges Token erzeugen (Modus `0600`):
 
 ```bash
-sudo cp deploy/sedat.service /etc/systemd/system/
-# optional zweite+ Instanzen:
-sudo cp deploy/sedat@.service /etc/systemd/system/
-# ExecStart und Pfade prüfen (Default: /etc/sedat/sedat.toml, WorkingDirectory=/var/lib/sedat)
+umask 077
+openssl rand -hex 32 | sudo tee /var/lib/sedat/admin.token >/dev/null
+sudo chown sedat:sedat /var/lib/sedat/admin.token
+```
+
+Konfiguration rein lesend validieren (verändert keine Dateien):
+
+```bash
+sudo sedat --config /etc/sedat/sedat.toml --validate
+```
+
+Erwartung: `config OK (schema_version=1)`.
+
+### 4. systemd-Unit installieren und starten
+
+```bash
+sudo cp deploy/sedat.service /etc/systemd/system/sedat.service
 sudo systemctl daemon-reload
-systemd-analyze verify /etc/systemd/system/sedat.service
 sudo systemctl enable --now sedat
-# sudo systemctl enable --now sedat@lab   # braucht /etc/sedat/instances/lab.toml
-systemctl status sedat --no-pager
+sudo systemctl status sedat --no-pager
 ```
 
-cgroup-Limits (`MemoryMax`, `LimitNOFILE`, …) müssen zu
-`limits.max_connections` passen — siehe [OPERATIONS.md](OPERATIONS.md).
+**Startreihenfolge (Sicherheit):**
+1. SeDat startet über `deploy/sedat.service` (`Type=notify`, `WatchdogSec=30`) mit `CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN`.
+2. Ein-threaded werden alle Listener gebunden (HTTP, HTTPS, Redirect, ggf. Metrics-Sidecar, HTTP/3 UDP, Admin-Unix-Socket inkl. ACL).
+3. `state_dir` wird auf `server.user` gechown-t (da systemd `StateDirectory=sedat` bei `User=root` auf `root:root` zurücksetzt).
+4. SeDat führt den **Privilege-Drop** auf `server.user`/`server.group` durch (`setgroups([])`, `setgid`, `setuid`, `PR_SET_DUMPABLE=0`).
+5. Noch vor dem Start der Tokio-Worker werden **Landlock** und **Seccomp-BPF** installiert, sodass alle Worker-Threads die Sandbox erben.
+6. Erst wenn alle Listener aktiv sind, meldet SeDat `READY=1` an systemd und sendet laufend `WATCHDOG=1`.
 
-## Firewall / Listener
-
-| Port / Socket | Typ | Hinweis |
-|---------------|-----|---------|
-| TCP 80 (Redirect) | öffentlich optional | `http_redirect_listen` |
-| TCP 443 | öffentlich | HTTPS h1/h2 |
-| UDP 443 | öffentlich optional | nur mit `experimental.h3 = true` **und** Build `--features http3` |
-| Admin-Unix-Socket | lokal | **kein** öffentliches HTTP-Admin |
-| `metrics_listen` | nur Loopback | z. B. `127.0.0.1:9090` |
-
-Beispiel nftables/ufw: TCP 443 (und ggf. 80) erlauben; Admin-Socket und Metrics
-nicht exposed.
-
-## ACME DNS-01 (Tipp)
-
-1. Zuerst **`directory = "staging"`** (Let’s Encrypt Staging) oder Pebble in Dev.
-2. **Zuerst manuell:** `dns_provider = "file"` + `dns_propagation_wait_secs` (z. B. 180),
-   TXT am eigenen DNS setzen. Optional später: `cloudflare` oder `webhook`.
-3. Secrets (nur bei Cloudflare/Webhook) über Env, nicht committen.
-4. Nach erfolgreichem Staging auf `production` wechseln und Prozess **neu starten**,
-   wenn ACME zuvor cold war (`restart_required` / P15.3).
-
-Schrittführung: **[ACME_DNS01.md](ACME_DNS01.md)** (manuell zuerst) ·
-[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md) · Lab
-[examples/lab_ppc_at/](../examples/lab_ppc_at/).  
-Felder: [CONFIG.md](CONFIG.md), Provider: [phases/P13_02_dns_providers.md](phases/P13_02_dns_providers.md).
-
-## Verifikation nach Start
+### 5. Funktionsprüfung nach der Installation
 
 ```bash
-# Prozess
-systemctl is-active sedat
+# Admin-Selbsttest (ohne Token; mit Token zuerst AUTH <token> senden)
+printf 'selftest\n' | sudo socat - UNIX-CONNECT:/run/sedat/admin.sock
 
-# Admin (ohne Token, wenn admin_token leer)
-echo status | socat - UNIX-CONNECT:/run/sedat/admin.sock
-echo health | socat - UNIX-CONNECT:/run/sedat/admin.sock
-echo ready  | socat - UNIX-CONNECT:/run/sedat/admin.sock
-echo selftest | socat - UNIX-CONNECT:/run/sedat/admin.sock
+# Readiness & Status
+printf 'ready\nstatus\n' | sudo socat - UNIX-CONNECT:/run/sedat/admin.sock
 ```
 
-- **`health`**: Liveness (Prozess lebt; optional `restart_required=…`).
-- **`ready`**: Readiness — `ERR not_ready` bei Boot-Drift (P17.1).
-- **`selftest`**: strukturierte Checks inkl. Sandbox-Modi (P17.5).
+Erwartung:
+- `OK selftest` (inkl. `PASS hardening_runtime`, `PASS tls_pq_kx`, `PASS restart_required`)
+- `OK ready`
 
-Mit Token:
+---
+
+## Variante B — Docker / Docker Compose
+
+### Image bauen
 
 ```bash
-printf 'AUTH %s\nready\nselftest\n' "$SEDAT_ADMIN_TOKEN" \
-  | socat - UNIX-CONNECT:/run/sedat/admin.sock
+docker build -f deploy/Dockerfile -t sedat:0.3.0 .
 ```
 
-HTTP-Smoke (ohne TLS):
+Das Image nutzt Multi-Stage (`rust:bookworm` mit `cmake` → `debian:bookworm-slim`),
+läuft als unprivilegierter Benutzer `sedat` (UID `10001`) und exponiert Ports
+`8080` und `8443`.
+
+### Einzelcontainer starten
 
 ```bash
-curl -sS -H 'Host: localhost' http://127.0.0.1:8080/ | head
+mkdir -p ./state
+docker run -d --name sedat \
+  -p 8080:8080 -p 8443:8443 \
+  -v "$PWD/sedat.toml:/app/config.toml:ro" \
+  -v "$PWD/state:/app/state" \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --read-only --tmpfs /tmp \
+  --memory 512m --pids-limit 4096 \
+  sedat:0.3.0 --config /app/config.toml --listen 0.0.0.0:8080
 ```
 
-## Docker / Compose (Kurz)
+### Dev-Stack mit Mock-Seda
 
 ```bash
-docker compose -f docker-compose.dev.yml up --build mock-seda
-docker build -f deploy/Dockerfile -t sedat:local .
+docker compose -f docker-compose.dev.yml --profile proxy up --build
 ```
 
-Prod-Image: Non-root, `cap_drop`, optional Host-Seccomp-Profil — siehe
-[OPERATIONS.md](OPERATIONS.md) „Docker hardening“.
+### Vollständiges Lab mit Seda + DNS-01
+
+Siehe [examples/lab_ppc_at/README.md](../examples/lab_ppc_at/README.md).
+
+---
+
+## Variante C — Mehrere Instanzen auf einem Host
+
+Für parallele Instanzen (z. B. neben einem bestehenden Reverse-Proxy auf
+Ausweich-Ports oder getrennten Mandanten) steht die Template-Unit
+`deploy/sedat@.service` bereit: siehe [MULTI_INSTANCE.md](MULTI_INSTANCE.md).
+
+---
 
 ## Nächste Schritte
 
-- Betrieb & Reload: [OPERATIONS.md](OPERATIONS.md)
-- Updates: [UPDATE.md](UPDATE.md)
-- Threat Model: [THREAT_MODEL.md](THREAT_MODEL.md)
+- Konfiguration im Detail: [CONFIG.md](CONFIG.md)
+- Let’s Encrypt DNS-01 (Site & Wildcard): [ACME_DNS01.md](ACME_DNS01.md)
+- Laufender Betrieb, Metriken & Audit: [OPERATIONS.md](OPERATIONS.md)
+- Updates & Rollback: [UPDATE.md](UPDATE.md)
+- Fehlersuche: [TROUBLESHOOTING.md](TROUBLESHOOTING.md)

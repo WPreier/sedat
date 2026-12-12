@@ -17,54 +17,47 @@ limitations under the License.
 
 ## Post-Quantum Cryptography (PQC)
 
-Stand: Dezember 2026. Diese Seite fasst **was heute empfohlen und verbreitet ist**, **was Let’s Encrypt plant**, und **was SeDat konkret tun muss**.
+Stand: Dezember 2026. Diese Seite fasst zusammen, **was heute empfohlen und
+verbreitet ist**, **was Let’s Encrypt plant** und **wie SeDat damit umgeht**.
 
 Ausführliche Lesefassung: **[PQC_AUSFUEHRLICH.md](PQC_AUSFUEHRLICH.md)**.
 
 ## Kurzfazit
 
-| Ebene | Stand der Technik (empfohlen) | SeDat heute | Aktion |
+| Ebene | Stand der Technik (empfohlen) | SeDat heute | Status |
 |-------|-------------------------------|-------------|--------|
-| **TLS Key Exchange** (Schutz vor *harvest-now-decrypt-later*) | Hybrid **`X25519MLKEM768`** zuerst, Fallback `X25519` / klassische Gruppen; **TLS 1.3** | rustls + **`aws-lc-rs`** (seit v0.1.46) | **erledigt** — Selftest `tls_pq_kx` |
-| **Zertifikats-Authentisierung** (Server-Identität) | Noch klassisch (ECDSA P-256 / RSA); LE plant PQ-Zerts | ACME DNS-01, klassische Leaf-Zerts | **Nichts eilig**; LE-PQ-Issuance abwarten |
+| **TLS Key Exchange** (Schutz vor *harvest-now-decrypt-later*) | Hybrid **`X25519MLKEM768`** zuerst, Fallback `X25519` / klassische Gruppen; **TLS 1.3** | rustls + **`aws-lc-rs`** (optional strikt erzwingbar via `tls.require_pq_kex = true`) | **umgesetzt** — Selftest `tls_pq_kx` |
+| **Zertifikats-Authentisierung** (Server-Identität) | Noch klassisch (ECDSA P-256 / RSA); LE plant PQ-Zerts | ACME DNS-01, klassische Leaf-Zerts | **Beobachten**; LE-PQ-Issuance (~2027) abwarten |
 | **Let’s Encrypt Algorithmen „jetzt“** | Weiterhin klassische Leaf-Zerts; PQ betrifft vor allem **Key Exchange** am Edge | Staging/Production ACME unverändert nutzbar | DNS-01 + Staging → Production wie gehabt |
 
-**Wichtig:** Für Post-Quantum-*Verschlüsselung* der Session brauchst du **kein neues Let’s-Encrypt-Zertifikat**. Hybrid-Key-Exchange läuft mit bestehenden ECDSA/RSA-Zerts. PQ-*Zertifikate* (Authentisierung) sind ein **separates**, späteres Thema.
+**Wichtig:** Für Post-Quantum-*Verschlüsselung* der Session brauchst du **kein
+neues Let’s-Encrypt-Zertifikat**. Hybrid-Key-Exchange läuft mit bestehenden
+ECDSA/RSA-Zertifikaten. PQ-*Zertifikate* (Authentisierung) sind ein
+**separates**, späteres Thema.
 
-## Was „neueste / verbreitete“ Empfehlung bedeutet
+## Was „Stand der Technik“ bedeutet
 
-### 1. Key Exchange (jetzt umsetzen)
+### 1. Key Exchange (bereits aktiv)
 
 - Verbreitet und empfohlen: Hybridgruppe **`X25519MLKEM768`** (X25519 + ML-KEM-768).
 - Gründe:
-  - Schützt vor nachträglicher Entschlüsselung aufgezeichneter TLS-Sessions.
-  - Chrome, Firefox, Edge, große CDNs verhandeln das bereits in großem Maßstab.
-  - OpenSSL 3.5+ und **rustls + aws-lc-rs** bieten es an; rustls priorisiert es mit aws-lc-rs.
-- Fallback: klassisches `X25519` (und ggf. P-256/P-384) behalten – Clients ohne PQ verbinden weiter.
-- Nur **TLS 1.3** kann PQ-Key-Exchange; TLS 1.2 bleibt klassisch (SeDat erlaubt 1.2+1.3).
+  - Schützt vor nachträglicher Entschlüsselung aufgezeichneter TLS-Sessions (*harvest-now-decrypt-later*).
+  - Chrome, Firefox, Edge und große CDNs verhandeln es breit.
+  - **rustls + aws-lc-rs** priorisiert es standardmäßig.
+- Fallback: standardmäßig (`tls.require_pq_kex = false`) bleibt klassisches `X25519` / TLS 1.2 für ältere Clients erreichbar. Mit `tls.require_pq_kex = true` erzwingt SeDat ausschließlich TLS 1.3 + `X25519MLKEM768` (Änderung erfordert Prozess-Neustart).
 
-### 2. Zertifikate / Let’s Encrypt (noch nicht „einschalten und fertig“)
+### 2. Zertifikate / Let’s Encrypt (Phase B)
 
 Laut Let’s Encrypt (Roadmap Mitte 2026):
-
-- Fokus für die Web-PKI: **Merkle Tree Certificates (MTCs)** als PQ-Authentisierungs-Pfad.
-- Zielbilder (ungefähr): Staging-Umgebung spät 2026, produktionsreif eher **2027**.
-- Parallel Tracking: **ML-DSA** in X.509/TLS – Ecosystem (Browser, Root-Programme, ACME-Clients) muss mitziehen.
-- **Heute ändert sich an der Issuance nichts:** bestehende LE-Zerts und ACME DNS-01 bleiben gültig.
-
-Für SeDat heißt das:
-
-1. **Jetzt:** PQ-Key-Exchange am Proxy (Crypto-Provider).
-2. **Später:** ACME-/Cert-Pipeline erweitern, sobald LE PQ-Zerts (MTC und/oder ML-DSA) und Clients bereit sind – nicht vorwegnehmen.
+- Fokus für die Web-PKI: **Merkle Tree Certificates (MTCs)** als PQ-Authentisierungs-Pfad (Staging spät 2026, produktionsreif eher **2027**).
+- Parallel: **ML-DSA** in X.509/TLS.
+- **Heute ändert sich an der Issuance nichts:** bestehende LE-Zertifikate und ACME DNS-01 bleiben gültig.
 
 ## SeDat Ist-Zustand (Code)
 
-Seit **v0.1.46** ([`Cargo.toml`](../Cargo.toml), ADR-011):
-
-- `rustls` / `hyper-rustls` / `instant-acme` / `rcgen` mit **`aws-lc-rs`**.
-- `ensure_crypto_provider()` installiert `aws_lc_rs::default_provider()` (Hybrid-KEX inkl. Fallbacks).
-- Selftest-Check **`tls_pq_kx`**; Unit-Test `aws_lc_rs_offers_hybrid_pq_kx`.
-- Build braucht **cmake** (Dockerfile + CI).
+- Alle TLS/QUIC-Crates (`rustls`, `hyper-rustls`, `instant-acme`, `rcgen`, `quinn`) nutzen denselben Crypto-Provider **`aws-lc-rs`** (ADR-011).
+- Selftest-Check **`tls_pq_kx`** prüft die Hybrid-Fähigkeit und meldet `required=Some(true|false)`.
+- Build benötigt **cmake** (`deploy/Dockerfile`, CI, [INSTALL.md](INSTALL.md)).
 
 ### Verify (OpenSSL 3.5+)
 
@@ -74,50 +67,27 @@ openssl s_client -connect example.com:443 -servername example.com \
 # Erwartung: Negotiated TLS1.3 group: X25519MLKEM768
 ```
 
-## Was noch offen ist
+## Offene Punkte
 
-### Phase A – PQ Key Exchange
-
-**Erledigt** in v0.1.46.
-
-### Phase B – Let’s Encrypt PQ-Zertifikate (später, beobachten)
-
-1. LE Staging/Production auf MTC / ML-DSA beobachten (IETF PLANTS, ACME-Erweiterungen).
-2. `instant-acme` und SeDat-Order/Finalize anpassen, wenn Profile/Extensions feststehen.
-3. Dual-Stack-Übergang planen (klassisches Leaf + PQ-Auth), bis Browser flächendeckend PQ-Auth unterstützen.
-4. **Nicht** jetzt eigene experimentelle PQ-Leafs in Produktion erzwingen.
-
-### Phase C – Ops / Messung
-
-1. Optional Metrik/Log: ausgehandelte KEX-Gruppe (wenn rustls/API das hergibt) für Dashboards.
-2. Load-Test: PQ-Handshake ist etwas teurer – `limits` / cgroup-Sizing prüfen.
+- **Phase B – Let’s Encrypt PQ-Zertifikate (später):** MTC / ML-DSA beobachten und `instant-acme` / Order-Pipeline nachziehen, sobald Profile und Browser-Support stabil sind.
+- **Phase C – Ops / Messung:** Metrik für die tatsächlich ausgehandelte KEX-Gruppe sowie Lasttest für den höheren CPU-Bedarf von PQ-Handshakes.
 
 ## Was bewusst *nicht* empfohlen wird
 
 - Warten auf LE-PQ-Zerts, **ohne** Key Exchange umzustellen → HNDL-Risiko bleibt.
-- Nur ML-KEM ohne Hybrid, ohne Fallback → Kompatibilitätsbruch.
-- OCSP stapling als „PQ-Maßnahme“ → irrelevant; LE hat OCSP ohnehin zurückgefahren.
-- Eigenbau von PQ-Zertifikaten außerhalb der CA-/Browser-Programme.
-
-## Bezug zu DNS-01 / Wildcards
-
-PQC am Key Exchange und ACME DNS-01 sind **orthogonal**:
-
-- DNS-01 liefert weiterhin klassische (oder später PQ-) Leaf-Zerts.
-- Wildcard + Apex bleiben DNS-01-Pflicht (siehe [ACME_DNS01.md](ACME_DNS01.md)).
+- Nur ML-KEM ohne Hybrid und ohne bewusste Client-Kompatibilitätsprüfung.
+- OCSP-Stapling als „PQ-Maßnahme“ → irrelevant; LE hat OCSP zurückgefahren.
+- Eigenbau experimenteller PQ-Zertifikate außerhalb der CA-/Browser-Programme.
 
 ## Checkliste für Maintainer
 
-- [ ] Dependency-Audit: alle rustls-Nutzer auf denselben Provider
-- [ ] Feature-Flag-Strategie (`default = aws-lc-rs`, optional `ring` nur Dev?) dokumentieren
-- [ ] CI: Build + Handshake-Test mit PQ-Gruppe
-- [ ] SECURITY.md / DECISIONS.md ADR
+- [x] Dependency-Audit: alle rustls-Nutzer (inkl. `quinn`) auf demselben Provider (`aws-lc-rs`)
+- [x] CI: Build + Unit-Tests mit Hybrid-PQ-Gruppe (`aws_lc_rs_offers_hybrid_pq_kx`, `required_pq_kex_filters_classical_groups_and_tls12_suites`)
+- [x] `SECURITY.md` / `DECISIONS.md` ADR (ADR-011)
+- [ ] Phase C: Metrik der ausgehandelten KEX-Gruppe + PQ-Lasttest
 - [ ] Nach LE-Ankündigung: Ticket für ACME-PQ-Issuance (Phase B)
 
 ## Referenzen
 
 - Let’s Encrypt: [A Post-Quantum Future for Let's Encrypt](https://letsencrypt.org/2026/06/03/pq-certs)
-- rustls Defaults / `X25519MLKEM768` (aws-lc-rs)
-- Mozilla / TLS-Konfiguratoren: Hybridgruppe in Intermediate-Profilen (OpenSSL 3.5+)
-
-Verwandt: [SECURITY.md](SECURITY.md) · [ACME_DNS01.md](ACME_DNS01.md) · [CONFIG.md](CONFIG.md) · [IDEAS.md](IDEAS.md).
+- Verwandt: [SECURITY.md](SECURITY.md) · [ACME_DNS01.md](ACME_DNS01.md) · [CONFIG.md](CONFIG.md) · [STATUS.md](STATUS.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)

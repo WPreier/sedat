@@ -254,6 +254,12 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
     );
     push(
         &mut out,
+        "limits.ban_on_attack_strikes",
+        &old.limits.ban_on_attack_strikes.to_string(),
+        &new.limits.ban_on_attack_strikes.to_string(),
+    );
+    push(
+        &mut out,
         "limits.ban_duration_secs",
         &old.limits.ban_duration_secs.to_string(),
         &new.limits.ban_duration_secs.to_string(),
@@ -489,6 +495,8 @@ pub struct RestartOnlySnapshot {
     pub seccomp: String,
     /// Whether an ACME renewal loop was started at boot.
     pub acme_started: bool,
+    /// Whether HTTP/3 UDP listener was enabled at boot.
+    pub h3: bool,
 }
 
 impl RestartOnlySnapshot {
@@ -503,6 +511,7 @@ impl RestartOnlySnapshot {
             landlock: cfg.hardening.landlock.clone(),
             seccomp: cfg.hardening.seccomp.clone(),
             acme_started,
+            h3: cfg.experimental.h3,
         }
     }
 }
@@ -519,6 +528,7 @@ pub const RESTART_ONLY_KEYS: &[&str] = &[
     "hardening.landlock",
     "hardening.seccomp",
     "acme.enable",
+    "experimental.h3",
 ];
 
 /// Keys that changed vs boot and still need a process restart to take effect.
@@ -546,6 +556,9 @@ pub fn restart_required_keys(boot: &RestartOnlySnapshot, cfg: &SedatConfig) -> V
     }
     if !boot.acme_started && cfg.acme.enabled {
         keys.push("acme.enable");
+    }
+    if boot.h3 != cfg.experimental.h3 {
+        keys.push("experimental.h3");
     }
     keys
 }

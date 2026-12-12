@@ -20,6 +20,57 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] – 2026-12-12
+
+### Added
+
+- **Dedicated Troubleshooting guide (`docs/TROUBLESHOOTING.md`):** Structured,
+  human-readable German diagnosis guide covering quick triage commands,
+  CLI/config validation, ports/permissions/systemd (`Type=notify`,
+  `WatchdogSec`, `StateDirectory`), Landlock/Seccomp-BPF, TLS/SNI/PQ-KEX, ACME
+  DNS-01 & ARI, every HTTP proxy error status (`400`–`504`) mapped to JSONL
+  audit/Prometheus `reason` labels, PROXY Protocol v1/v2, IP bans/ban-share,
+  Admin socket & metrics sidecar, hot-reload vs `restart_required`, HTTP/3, and
+  Docker builds.
+- **Example config validation test (`tests/examples_validate.rs`):** Ensures
+  `assets/default_config.toml` and all shipped example TOML files stay in sync
+  with the parser and validator, while `examples/config/bad_line_12.toml` fails
+  closed.
+
+### Fixed
+
+- **Selftest accuracy (`src/admin/selftest.rs`):**
+  - Removed stale `"tls disabled"` wording and always validate static
+    `tls.cert_path` / `tls.key_path` when configured (matching always-on TLS).
+  - Updated `upstream_tls_alpn` probe to use `build_upstream_client_config`
+    with each route's `upstream_mtls_ca`, `upstream_mtls_cert`, and
+    `upstream_mtls_key` so HTTPS upstreams with private CAs or mTLS pass
+    `selftest` instead of failing with `UnknownIssuer`.
+- **Admin `status` TLS reporting (`src/admin/mod.rs`):** `tls_enabled` now
+  reflects the active `TlsState` (`state.tls.is_some() || …`) rather than
+  reporting `false` when TLS runs with the default/bundled certificate.
+- **Config diff & restart-drift tracking (`src/config/diff.rs`):**
+  - Added `limits.ban_on_attack_strikes` to `security_diff` audit logs.
+  - Added `experimental.h3` to `RestartOnlySnapshot` and `RESTART_ONLY_KEYS` so
+    toggling HTTP/3 on live reload accurately surfaces `restart_required`,
+    `ready` -> `ERR not_ready`, `selftest` failure, and
+    `sedat_restart_required{key="experimental.h3"} 1`.
+- **Scripts (`scripts/compose_pebble_issue.sh`):** Moved `#!/usr/bin/env bash`
+  to line 1 so direct execution works on Linux.
+
+### Changed
+
+- **Complete documentation overhaul:** Streamlined and synchronized
+  `README.md`, `docs/INSTALL.md`, `docs/UPDATE.md`, `docs/OPERATIONS.md`,
+  `docs/CONFIG.md`, `docs/MULTI_INSTANCE.md`, `docs/SECURITY.md`,
+  `docs/THREAT_MODEL.md`, `docs/ARCHITECTURE.md`, `docs/DEV_SETUP.md`,
+  `docs/PQC.md`, `docs/STATUS.md`, `docs/IDEAS.md`, `docs/ACME_DNS01.md`,
+  `assets/docs/sedat.md`, and `examples/config/full.example.toml`. Removed
+  leftover host-specific notes,
+  historical phase-ID clutter, duplicated IP-ban sections, and the unreferenced
+  machine-specific `scripts/cargo-with-msvc.ps1` helper. Added missing `cmake`
+  build prerequisite and aligned all docs with v0.3.0 behavior.
+
 ## [0.2.20] – 2026-12-12
 
 ### Security
@@ -39,9 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both the BPF allowlist and Docker seccomp profile.
 - **systemd units (`deploy/sedat.service`, `deploy/sedat@.service`):** Switched
   `Type=notify`, added `AmbientCapabilities=CAP_NET_BIND_SERVICE` and
-  `CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN
-  CAP_DAC_OVERRIDE`, tightened `ReadWritePaths=`, and ensured `sedat` drops to
-  its unprivileged user cleanly.
+  `CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_CHOWN`,
+  tightened `ReadWritePaths=`, and ensured `sedat` drops to its unprivileged
+  user cleanly.
 - **Fail-closed Unix Admin Socket & Metrics Sidecar (`src/admin/mod.rs`):**
   Admin socket creation fails closed if `chown`/`chmod` fails; lines are capped
   at 4 KiB with a 30 s idle timeout and a 5-failure `AUTH` lockout; blocking
@@ -115,9 +166,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   omitted and `state_dir` has no leaf yet, SeDat installs the bundled
   self-signed certificate for `sedat.ppc.at` (`assets/tls/`). An existing
   leaf is kept. ACME, when enabled, renews that leaf.
-- Default config enables TLS and ACME (staging) and routes `ppc.at` and
-  `www.ppc.at` to `127.0.0.1:8002`, `malama.at` and `www.malama.at` to
-  `127.0.0.1:8001`.
+- Default config enables TLS and ACME (staging) and routes `example.com` and
+  `www.example.com` to `127.0.0.1:8002`, `site2.example.com` and
+  `www.site2.example.com` to `127.0.0.1:8001`.
 
 ### Fixed
 

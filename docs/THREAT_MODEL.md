@@ -103,4 +103,4 @@ Current gap list: [STATUS.md](STATUS.md).
 - HTTP/3 is off unless the binary is built with `http3` and `experimental.h3` is set. QUIC flood corpus: [phases/P13_01_e8_h3_corpus.md](phases/P13_01_e8_h3_corpus.md).
 - `tls.require_pq_kex` is a key-exchange policy (`X25519MLKEM768`, TLS 1.3 only). It is not post-quantum certificate authentication.
 - Bans replicate only through the shared HMAC ban file ([MULTI_INSTANCE.md](MULTI_INSTANCE.md)). Instances that do not share that file keep separate bans. Behind a load balancer without ban-share, enforce bans on the balancer.
-- Listen addresses, Landlock/seccomp, `metrics_listen`, and enabling ACME when no renewal loop was started at boot still need a process restart.
+- Listen addresses, Landlock/seccomp, `metrics_listen`, `experimental.h3`, `tls.require_pq_kex`, and enabling ACME when no renewal loop was started at boot still need a process restart.

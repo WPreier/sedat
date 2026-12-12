@@ -842,7 +842,7 @@ fn format_status(state: &AdminState) -> String {
         crate::VERSION,
         state.limiter.active_connections(),
         cfg.server.listen,
-        cfg.tls.enabled || cfg.acme.enabled,
+        state.tls.is_some() || cfg.tls.enabled || cfg.acme.enabled,
         cfg.experimental.h3
     )
 }

@@ -16,11 +16,9 @@
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
-use rustls::ClientConfig;
 use serde_json::json;
 
 use crate::admin::AdminState;
@@ -28,8 +26,7 @@ use crate::config::{
     is_allowlist_entry, is_cidr_entry, parse_cidr, restart_required_keys, CURRENT_SCHEMA_VERSION,
 };
 use crate::hardening::SandboxResult;
-use crate::proxy::encode_proxy_v2;
-use crate::tls::ensure_crypto_provider;
+use crate::proxy::{build_upstream_client_config, encode_proxy_v2, UpstreamTlsPaths};
 
 /// Cap concurrent upstream probes so admin socket stays responsive.
 const MAX_UPSTREAM_PROBES: usize = 3;
@@ -240,41 +237,50 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         ),
     ));
 
-    let tls_on = cfg.tls.enabled || cfg.acme.enabled;
+    // TLS is always active at runtime: static cert/key if configured, otherwise
+    // state_dir/cert.pem (ACME or bundled bootstrap certificate).
     if let Some(ref cert) = cfg.tls.cert_path {
-        let p = Path::new(cert);
-        checks.push(check(
-            "tls_cert_path",
-            !tls_on || p.is_file(),
-            format!("path={cert} exists={}", p.is_file()),
-        ));
+        if cert.trim().is_empty() {
+            checks.push(check(
+                "tls_cert_path",
+                true,
+                "no static cert_path (state_dir/ACME or bundled bootstrap cert)",
+            ));
+        } else {
+            let p = Path::new(cert);
+            checks.push(check(
+                "tls_cert_path",
+                p.is_file(),
+                format!("path={cert} exists={}", p.is_file()),
+            ));
+        }
     } else {
         checks.push(check(
             "tls_cert_path",
             true,
-            if tls_on {
-                "no static cert_path (ACME or ephemeral ok)"
-            } else {
-                "tls disabled"
-            },
+            "no static cert_path (state_dir/ACME or bundled bootstrap cert)",
         ));
     }
     if let Some(ref key) = cfg.tls.key_path {
-        let p = Path::new(key);
-        checks.push(check(
-            "tls_key_path",
-            !tls_on || p.is_file(),
-            format!("path={key} exists={}", p.is_file()),
-        ));
+        if key.trim().is_empty() {
+            checks.push(check(
+                "tls_key_path",
+                true,
+                "no static key_path (state_dir/ACME or bundled bootstrap cert)",
+            ));
+        } else {
+            let p = Path::new(key);
+            checks.push(check(
+                "tls_key_path",
+                p.is_file(),
+                format!("path={key} exists={}", p.is_file()),
+            ));
+        }
     } else {
         checks.push(check(
             "tls_key_path",
             true,
-            if tls_on {
-                "no static key_path (ACME or ephemeral ok)"
-            } else {
-                "tls disabled"
-            },
+            "no static key_path (state_dir/ACME or bundled bootstrap cert)",
         ));
     }
 
@@ -465,6 +471,9 @@ struct UpstreamTarget {
     host: String,
     port: u16,
     https: bool,
+    mtls_cert: String,
+    mtls_key: String,
+    mtls_ca: String,
 }
 
 fn collect_upstream_targets(cfg: &crate::config::SedatConfig) -> Vec<UpstreamTarget> {
@@ -491,7 +500,10 @@ fn collect_upstream_targets(cfg: &crate::config::SedatConfig) -> Vec<UpstreamTar
                 };
                 let h = auth.host().to_string();
                 let port = auth.port_u16().unwrap_or(if https { 443 } else { 80 });
-                let key = format!("{h}:{port}:{https}");
+                let key = format!(
+                    "{h}:{port}:{https}:{}:{}:{}",
+                    path.upstream_mtls_ca, path.upstream_mtls_cert, path.upstream_mtls_key
+                );
                 if !seen.insert(key) {
                     continue;
                 }
@@ -500,6 +512,9 @@ fn collect_upstream_targets(cfg: &crate::config::SedatConfig) -> Vec<UpstreamTar
                     host: h,
                     port,
                     https,
+                    mtls_cert: path.upstream_mtls_cert.clone(),
+                    mtls_key: path.upstream_mtls_key.clone(),
+                    mtls_ca: path.upstream_mtls_ca.clone(),
                 });
             }
         }
@@ -543,17 +558,15 @@ fn tcp_connect(addrs: &[SocketAddr]) -> Result<TcpStream, String> {
     Err(last)
 }
 
-fn tls_alpn_probe(host: &str, stream: TcpStream) -> Result<String, String> {
-    ensure_crypto_provider();
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    let server_name = ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
-    let conn =
-        rustls::ClientConnection::new(Arc::new(config), server_name).map_err(|e| e.to_string())?;
+fn tls_alpn_probe(target: &UpstreamTarget, stream: TcpStream) -> Result<String, String> {
+    let config = build_upstream_client_config(&UpstreamTlsPaths {
+        cert: &target.mtls_cert,
+        key: &target.mtls_key,
+        ca: &target.mtls_ca,
+    })
+    .map_err(|e| e.to_string())?;
+    let server_name = ServerName::try_from(target.host.clone()).map_err(|e| e.to_string())?;
+    let conn = rustls::ClientConnection::new(config, server_name).map_err(|e| e.to_string())?;
     let mut sock = stream;
     let mut conn = conn;
     let deadline = Instant::now() + PROBE_TIMEOUT;
@@ -600,7 +613,7 @@ fn probe_upstreams(cfg: &crate::config::SedatConfig) -> Vec<SelftestCheck> {
             Ok(stream) => {
                 tcp_ok += 1;
                 if t.https {
-                    match tls_alpn_probe(&t.host, stream) {
+                    match tls_alpn_probe(t, stream) {
                         Ok(alpn) => {
                             tls_ok += 1;
                             tls_notes.push(format!("{} alpn={alpn}", t.label));

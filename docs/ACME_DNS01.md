@@ -175,7 +175,7 @@ SeDat `POST`et JSON mit `action` / `domain` / `fqdn` / optional `token`; Endpoin
 
 ## Verwandte Doku
 
-- [CONFIG.md](CONFIG.md) · [INSTALL.md](INSTALL.md) · [OPERATIONS.md](OPERATIONS.md)  
+- [CONFIG.md](CONFIG.md) · [INSTALL.md](INSTALL.md) · [OPERATIONS.md](OPERATIONS.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)  
 - [examples/config/full.example.toml](../examples/config/full.example.toml)  
 - [examples/lab_ppc_at/](../examples/lab_ppc_at/) · [examples/acme_staging/README.md](../examples/acme_staging/README.md)  
 - Let’s Encrypt: [Challenge Types – DNS-01](https://letsencrypt.org/docs/challenge-types/)

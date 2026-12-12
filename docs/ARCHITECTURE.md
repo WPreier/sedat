@@ -30,7 +30,7 @@ Client
   ▼
 SeDat
   │  TLS terminate · SNI · rate-limit · route
-  │  privilege-dropped process
+  │  privilege-dropped & sandboxed process
   ▼
 PROXY Protocol v2 (recommended) or plain HTTP
   │
@@ -40,24 +40,26 @@ Seda / upstream (localhost or private network only)
 
 ## Process model
 
-1. Parse CLI / load active config (fail-closed).
-2. Bind listeners (may require elevated privileges for :443 / :80).
-3. **Privilege drop** to unprivileged user (Linux).
-4. Spawn accept loops (h1/h2 TCP; optional h3 UDP).
-5. Admin Unix-domain socket (status / reload / cert-info).
-6. ACME renewal task + config hot-reload watcher.
+1. Parse CLI / load active config (fail-closed, single-threaded).
+2. Load initial TLS material (static PEM pair, `state_dir/cert.pem`, or bundled bootstrap cert).
+3. Bind **all** sockets synchronously (HTTP, HTTPS, redirect, optional loopback metrics sidecar, optional HTTP/3 UDP, Admin Unix socket + fail-closed ACL).
+4. Hand `state_dir` ownership to `server.user` if configured, then perform **privilege drop** (`setgroups([])`, `setgid`, `setuid`, `PR_SET_DUMPABLE=0`).
+5. Apply **Landlock** and **Seccomp-BPF** while still single-threaded so every worker thread inherits the sandbox.
+6. Start the multi-threaded Tokio runtime, accept loops (h1/h2 TCP, optional h3 UDP), Admin socket, SIGHUP reload handler, upstream health probes, and optional ACME renewal loop.
+7. Send `sd_notify(READY=1)` and periodic `WATCHDOG=1` heartbeats to systemd.
 
 ## Module map
 
 | Module | Responsibility |
 |--------|----------------|
-| `config` | TOML parse, validate, active copy, reload, schema version |
-| `proxy` | Routing, forwarding, 404 embed, header hygiene |
+| `config` | TOML parse, validate, active copy, reload, schema version, security diff & restart-drift tracking |
+| `proxy` | Routing, forwarding, upstream pools/health/retry, mTLS/pinning, 404 embed, header hygiene |
 | `tls` | rustls + **aws-lc-rs** acceptor, SNI, cert hot-swap, hybrid PQ KEX |
-| `acme` | DNS-01 via `instant-acme`, account persist, renewal |
-| `limits` | Connection / header / body / rate / Slowloris caps |
-| `hardening` | Privilege drop, capabilities hints |
-| `admin` | Unix socket control plane |
+| `acme` | DNS-01 via `instant-acme`, account persist, ARI + expiry renewal |
+| `limits` | Connection / header / body / rate / Slowloris caps, IP bans & HMAC ban-share |
+| `hardening` | Privilege drop, Landlock, Seccomp-BPF, systemd `sd_notify` / watchdog |
+| `admin` | Unix socket control plane, token auth, selftest, loopback Prometheus sidecar |
+| `audit` | Non-blocking JSONL audit sink (size & age rotation) + fixed-cardinality deny/reject counters |
 | `embed` | `/sedat` / `/seda` documentation routes |
 | `http3` | Feature-gated QUIC/h3 listener |
 
@@ -74,7 +76,7 @@ Not used: Pingora, OpenSSL as hard dependency, HTTP-01 as sole challenge.
 ## Trust boundaries
 
 1. **Public listeners** – untrusted clients; strict header/size limits; unknown Host rejected.
-2. **Admin socket** – trusted local operators only (filesystem permissions).
+2. **Admin socket** – trusted local operators only (filesystem permissions + optional token).
 3. **Upstream** – SeDat is the only allowed PROXY source; Seda must not be public.
 4. **Inbound PROXY** – disabled by default; only behind explicit CIDR allowlist.
 
@@ -84,12 +86,13 @@ Virtual hosts + path-prefix routes from config. Default: reject unknown Host wit
 
 ## Config lifecycle (summary)
 
-User edits a visible TOML file. On successful validation SeDat copies it to a hidden **active** config (mode `0600`). Failures report **line + reason** and keep the previous active config. See [CONFIG.md](CONFIG.md).
+User edits a visible TOML file. On successful validation SeDat atomically copies it to a hidden **active** config (mode `0600`). Failures report **line + reason** and keep the previous active config. See [CONFIG.md](CONFIG.md).
 
 ## Related docs
 
 - [SECURITY.md](SECURITY.md) – security principles and checklist
 - [THREAT_MODEL.md](THREAT_MODEL.md) – assets, abuse cases, test mapping
-- [OPERATIONS.md](OPERATIONS.md) – deploy, systemd, Docker
+- [OPERATIONS.md](OPERATIONS.md) – deploy, systemd, Docker, metrics
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) – diagnosis & common errors
 - [DECISIONS.md](DECISIONS.md) – ADRs
 - [CONNECTION.md](CONNECTION.md) – SeDat ↔ Seda

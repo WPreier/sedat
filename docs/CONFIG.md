@@ -15,245 +15,203 @@ limitations under the License.
 -->
 # SeDat — Sovereign European Application Platform
 
-## Config & Lifecycle
+## Konfiguration & Lifecycle
 
-## Philosophy (aligned with Seda)
+SeDat verwendet dieselbe Konfigurations-Philosophie wie Seda: **TOML**,
+**Fail-Closed**, **versteckte aktive Kopie** (`0600`) und **exakte
+Schema-Version**.
 
-- Operator edits a **user-visible** TOML file.
-- On successful validation, SeDat writes a **hidden active copy** (e.g. `.sedat.active.toml`, mode `0600`).
-- Parse/validation errors report **line number + reason**; the previous active config remains in force.
-- `--resetconfig` restores the embedded default config to the user path and re-activates it.
-- `schema_version` field enables fail-closed upgrades / migrations (see below).
-- Successful reload emits a **security-diff audit** of trust-boundary keys (see P09.7).
+- Kommentiertes Vollbeispiel: [examples/config/full.example.toml](../examples/config/full.example.toml)
+- Minimales Dev-Beispiel: [examples/config/good.toml](../examples/config/good.toml)
+- Installation & Update: [INSTALL.md](INSTALL.md) · [UPDATE.md](UPDATE.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 
-## Schema overview
+---
 
-```toml
-schema_version = 1
-
-[server]
-listen = "0.0.0.0:8080"
-listen_tls = "0.0.0.0:8443"
-http_redirect_listen = "0.0.0.0:8081"  # optional :80 in prod
-user = "sedat"       # Linux privilege drop target (optional)
-group = "sedat"
-state_dir = "./state"
-admin_socket = "./state/admin.sock"  # Unix only
-# admin_group = "sedat-admin"        # optional → socket 0660 + group
-# admin_token = ""                   # empty = FS ACL only; prefer env/file in prod
-# admin_token_file = "./state/admin.token"
-# admin_token_overlap_secs = 300     # dual-token window after reload-token (0 = hard cut)
-# metrics_listen = "127.0.0.1:9090"  # loopback Prometheus; Bearer if token set (P12.1)
-
-[tls]
-enabled = false
-# cert_path / key_path for static certs; ACME overrides when enabled
-
-[acme]
-enabled = false
-directory = "staging"   # or "production" | "pebble" | URL
-email = "admin@example.com"
-domains = ["example.com"]
-# Apex + Wildcard: ["example.com", "*.example.com"] — see docs/ACME_DNS01.md
-dns_provider = "file"   # file (manual TXT first) | cloudflare | webhook
-dns_file = "./state/acme-dns-challenge.txt"
-dns_propagation_wait_secs = 0   # e.g. 180 with file provider for hand-entered TXT
-# cloudflare_api_token = ""          # or SEDAT_CLOUDFLARE_API_TOKEN
-# cloudflare_zone_id = ""            # optional; else zone name lookup
-# dns_webhook_url = "https://hooks.example/dns"  # required for webhook
-# dns_webhook_bearer = ""            # or SEDAT_DNS_WEBHOOK_BEARER
-ari = true                 # prefer RFC 9773 renewalInfo when CA supports it
-renew_days_before = 30     # fallback lead time if ARI unavailable (1..=90)
-
-[[routes.hosts]]
-host = "localhost"
-[[routes.hosts.paths]]
-prefix = "/"
-upstream = "http://127.0.0.1:9080"   # recommended default (plaintext)
-# upstream = "https://backend.internal:9443"  # optional TLS to upstream
-# Pool (S-03): wenn gesetzt, ersetzt die Liste die Einzel-URL für die Auswahl
-# upstreams = ["http://10.0.0.1:9080", "http://10.0.0.2:9080"]
-# upstream_policy = "first"          # first | rr | random
-# upstream_allowlist = ["127.0.0.1", "10.0.0.0/8", "db.internal"]  # IP/CIDR/hostname (gemeinsam)
-# upstream_dns_refresh_secs = 60  # DNS cache TTL; 0 = every connect
-# Health (S-04); 0 = aus (alle Member „up“):
-# upstream_health_interval_secs = 5
-# upstream_health_method = "tcp"     # tcp | head | get
-# upstream_health_path = "/"
-# upstream_health_timeout_secs = 2
-# Retry (S-05) nur für idempotente Methoden (default GET/HEAD):
-# retry_max = 2
-# retry_backoff_ms = 50
-# retry_methods = ["GET", "HEAD"]
-# Per-Route Rate-Limit (zusätzlich zum globalen [limits]-Bucket):
-# rate_limit_per_ip = 10
-# rate_limit_burst = 5
-# Passive Health (Default an): echte Forward-Ergebnisse → Member up/down
-# upstream_health_passive = true
-# upstream_health_fail_threshold = 3
-# upstream_health_recover_threshold = 1
-# upstream_mtls_cert = "./certs/client.crt"   # optional mTLS (both cert+key)
-# upstream_mtls_key  = "./certs/client.key"
-# upstream_mtls_ca   = "./certs/upstream-ca.crt"  # empty = webpki roots
-# Feste Antwort-Header (nach [security_headers]; gleicher Name überschreibt):
-# response_headers = [
-#   { name = "Cache-Control", value = "no-store" },
-#   { name = "Content-Security-Policy", value = "default-src 'none'" },
-# ]
-# Optionale Limits nur für diese Route (sonst [limits]):
-# max_body_bytes = 52428800          # z. B. Downloads
-# request_timeout_secs = 120         # Connect + Request + Response-Head
-# response_timeout_secs = 600        # Upstream-Antwort (Head + Body-Pump)
-# Client-Netzfilter (IP/CIDR; Deny zuerst, dann Allow; leer = alle):
-# client_allowlist = ["10.0.0.0/8", "192.168.1.10"]
-# client_denylist = ["10.0.0.1"]
-# Lange Streams / SSE:
-# max_response_body_bytes = 0        # 0 = unbegrenzt (sonst = max_body)
-# response_idle_timeout_secs = 60    # Leerlauf zwischen Chunks
-
-[proxy_protocol]
-outbound = "v2"          # off | v1 | v2
-inbound_enabled = false
-inbound_allowlist = []   # CIDRs, only if inbound_enabled
-inbound_placement = "before_tls"  # before_tls | after_tls (PP2 over TLS)
-
-[limits]
-max_connections = 1024   # align with systemd MemoryMax / LimitNOFILE (P11.5)
-max_header_bytes = 16384
-max_headers = 100
-max_body_bytes = 1048576
-request_timeout_secs = 30
-idle_timeout_secs = 60
-rate_limit_per_ip = 100
-rate_limit_burst = 20
-ban_after_rate_limit_strikes = 20   # 0 = disable rate-limit→ban
-ban_on_attack_strikes = 1           # fail2ban-like: 1st attack deny → ban; 0 = off
-ban_duration_secs = 60              # auto-unban TTL (attack + rate-limit bans)
-ban_extend_while_banned = true      # slide TTL on hits while banned (P12.2)
-ban_extend_min_interval_secs = 1    # audit throttle for ip_ban_extend; 0 = every hit
-# ban_share_path = "./state/shared_bans.json"  # P12.6 share across processes/hosts
-# ban_share_secret_file = "./state/ban_share.secret"  # or SEDAT_BAN_SHARE_SECRET
-# ban_share_poll_secs = 2
-
-[embedded_docs]
-enabled = true
-sedat_path = "/sedat"
-seda_path = "/seda"
-
-[experimental]
-h3 = false
-
-[hardening]
-landlock = "auto"   # auto | off | required
-seccomp = "auto"    # auto | off | required (BPF allowlist; auto falls back to NO_NEW_PRIVS)
-
-[security_headers]
-enabled = true
-# Empty string omits that header. SeDat overwrites upstream values when enabled.
-content_security_policy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
-strict_transport_security = "max-age=31536000; includeSubDomains"  # TLS responses only
-permissions_policy = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
-referrer_policy = "strict-origin-when-cross-origin"
-
-[logging]
-level = "info"
-request_id = true                 # generate/propagate correlation id (default)
-request_id_header = "x-request-id"  # HTTP header after PROXY framing
-audit_jsonl = ""                  # empty = disabled; e.g. "./state/audit.jsonl"
-audit_jsonl_max_bytes = 10485760  # size rotate to *.jsonl.1; 0 = never
-audit_jsonl_max_age_secs = 0      # age rotate; 0 = off (e.g. 86400 = daily)
-```
-
-## Deploy resource caps (not TOML)
-
-Process memory/PID/FD ceilings live in the systemd unit / Compose, not in
-`sedat.toml`. Defaults: `MemoryMax=512M`, `LimitNOFILE=65535`, `TasksMax=4096`
-— sized for default `limits.max_connections = 1024`.
-
-Sizing formulas (`LimitNOFILE ≥ 2×C+256`, memory rule of thumb):
-[OPERATIONS.md](OPERATIONS.md) and
-[phases/P11_05_limits_cgroup_sizing.md](phases/P11_05_limits_cgroup_sizing.md).
-Unit keys: [phases/P10_10_systemd_memory.md](phases/P10_10_systemd_memory.md).
-
-## Validation
-
-All client-visible string fields (hosts, paths, header names, upstream URLs) are validated with **regex** and semantic checks. Failures are fail-closed.
-
-Additional P09 / P10 rules:
-
-- `metrics_listen` must be loopback (`127.0.0.1` / `::1` / `localhost`) when set.
-- `inbound_placement` must be `before_tls` or `after_tls`.
-- `hardening.landlock` / `seccomp` must be `auto` | `off` | `required`.
-  Seccomp installs the built-in BPF profile on Linux; see [phases/P10_09_seccomp_bpf.md](phases/P10_09_seccomp_bpf.md).
-- Inbound PROXY still requires a non-empty allowlist when enabled.
-- `logging.request_id_header` must be a valid HTTP token (alphanumeric / `-`).
-- `logging.audit_jsonl` must be empty or a local file path (no URL schemes).
-- `audit_jsonl_max_age_secs` (default `0`) enables age-based rotate beside size.
-- `ban_duration_secs` must be `> 0` when `ban_after_rate_limit_strikes > 0`.
-- `ban_extend_while_banned` (default `true`) refreshes ban TTL on each hit while
-  banned; `ban_extend_min_interval_secs` (default `1`) throttles `ip_ban_extend`
-  JSONL (TTL still slides every hit).
-- `ban_share_path` (default empty = off) enables file-backed replica ban sync;
-  requires `SEDAT_BAN_SHARE_SECRET` / `ban_share_secret_file` / `ban_share_secret`
-  (fail-closed).
-- `server.admin_token` max 512 bytes; `admin_token_file` must be empty or a local path.
-- Admin token precedence: `SEDAT_ADMIN_TOKEN` → `admin_token_file` → `admin_token`.
-- Live token gate (P12.3): admin `reload-token` refreshes without full process
-  restart; `admin_token_overlap_secs` (default 300) keeps the previous token
-  valid during rotation; empty sources while auth is on are **fail-closed**.
-- `upstream_allowlist` entries must be valid IPs/CIDRs **or hostnames** when set.
-- `upstream_dns_refresh_secs` (default `60`) caches upstream + hostname-pin DNS;
-  `0` re-queries every connect.
-- `upstream` may be `http://` or `https://`. `upstream_mtls_*` requires `https://`;
-  cert+key must both be set or both empty; PEM paths must exist when set.
-- When `acme.enabled`, `acme.renew_days_before` must be `1..=90`.
-
-## Schema version & migration (fail-closed)
-
-- Current version: **`schema_version = 1`** (`CURRENT_SCHEMA_VERSION` in `src/config/mod.rs`).
-- Load path requires an **exact** match; newer/unknown versions refuse to start.
-- Helper: `config::migrate_toml` / CLI `sedat --migrate-config` applies the documented path when one exists (today: identity for v1; unknown versions error).
-- Upgrade procedure: read [THREAT_MODEL.md](THREAT_MODEL.md) notes → run migrate → `--validate` → reload via admin socket or restart. Never skip `schema_version`.
-
-## CLI
+## Lifecycle (Fail-Closed)
 
 ```text
-sedat [--config PATH] [--listen ADDR] [--resetconfig] [--validate] [--migrate-config] [--version]
+  Editierbare Datei (z. B. /etc/sedat/sedat.toml)
+        │
+        ▼  Parse + schema_version + Regex/Semantik-Prüfung
+   ┌────┴──────────────────────┐
+   │ ungültig                  │ gültig
+   ▼                           ▼
+  Fehler mit Zeile + Grund    Atomare Kopie → <state_dir>/.sedat.active.toml (0600)
+  Vorherige Config bleibt     Prozess übernimmt neue Konfiguration
 ```
 
-- `--validate`: load+validate and exit (non-zero on error).
-- `--resetconfig`: write default config and activate.
-- `--migrate-config`: rewrite user config through the fail-closed migrator, then exit.
-- `--listen`: override `server.listen` for quick demos.
+- **Kein stilles Zurückfallen auf Defaults bei Fehlern:** Syntax- oder
+  Validierungsfehler brechen den Start ab bzw. lehnen den Live-Reload ab.
+- **Aktive Kopie:** `<state_dir>/.sedat.active.toml` wird atomar über eine
+  temporäre Datei im Modus `0600` erstellt, per `sync_all` gesichert und
+  umbenannt.
+- **CLI-Werkzeuge:**
+  - `sedat --config PATH --validate`: **rein lesend**; prüft Syntax, Schema und
+    Semantik ohne `.sedat.active.toml` zu verändern.
+  - `sedat --config PATH --resetconfig`: schreibt die eingebettete
+    Standard-Konfiguration, aktiviert sie und beendet sich sauber (startet keine
+    Listener).
+  - `sedat --config PATH --migrate-config`: überführt eine ältere Schema-Version
+    fail-closed auf das aktuelle Schema und beendet sich.
 
-## Hot reload
+---
 
-Unix **SIGHUP** or admin `reload` re-reads the user config (same code path).
-On failure, active config is unchanged. On success: routes/proxy settings via
-live `ArcSwap`, **limits** + **ban-share** via `Limiter::reconfigure` (invalid
-share config keeps the previous store), audit JSONL path/size/age, admin token
-gate, **static TLS** cert/key swap when paths are set, and **live ACME knobs**
-when the renewal loop was started at boot. Security-diff audit is emitted (P09.7).
+## Schema-Referenz (`schema_version = 1`)
 
-**Still needs restart:** listen addresses, Landlock/seccomp, metrics sidecar bind,
-and enabling ACME when it was off at process start (no manager to attach).
-Admin `status` / successful `reload` append ` restart_required=key,…` when the
-live config drifts from the boot snapshot; `selftest` fails check
-`restart_required` until the process is restarted (P15.3). Metrics expose
-`sedat_restart_required{key="…"}` (0/1) for the same keys (P16.1). JSONL
-`config_reload` includes `restart_required: […]` (P16.2).
+### Root & `[server]`
 
-**Token-only (P12.3):** admin `reload-token` re-reads token sources into the live
-gate without reloading routes/certs. Prefer this when rotating secrets. Full
-`reload` also refreshes the token gate with the same fail-closed / overlap rules.
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `schema_version` | `1` (Pflicht) | Muss exakt der unterstützten Schema-Version (`1`) entsprechen. |
+| `server.listen` | `"127.0.0.1:8080"` | Plain-HTTP-Listener (Restart bei Änderung). |
+| `server.listen_tls` | `"127.0.0.1:8443"` | HTTPS-Listener (und UDP-Port für HTTP/3; Restart bei Änderung). |
+| `server.http_redirect_listen` | `"127.0.0.1:8081"` | HTTP→HTTPS-Redirect-Listener (308 Permanent Redirect für bekannte Hosts; Restart bei Änderung). |
+| `server.user` / `server.group` | unset | Zielbenutzer/-gruppe für Privilege-Drop nach Socket-Bind (Linux). |
+| `server.state_dir` | `"./state"` | Zustandsverzeichnis (`.sedat.active.toml`, `cert.pem`, `key.pem`, `acme_account.json`). |
+| `server.admin_socket` | `"./state/admin.sock"` | Pfad zum Unix-Domain-Admin-Socket. |
+| `server.admin_group` | unset | Wenn gesetzt: Socket erhält Modus `0660` + diese Unix-Gruppe; sonst `0600` (nur Eigentümer). |
+| `server.admin_token` | `""` | Inline-Token (leer = nur FS-ACL; in Produktion Env/Datei bevorzugen, max. 512 Bytes). |
+| `server.admin_token_file` | `""` | Datei mit Admin-Token (Priorität: `SEDAT_ADMIN_TOKEN` > `admin_token_file` > `admin_token`). |
+| `server.admin_token_overlap_secs` | `300` | Übergangszeit (Sekunden), in der das alte Token nach `reload-token` noch akzeptiert wird (`0` = harter Schnitt). |
+| `server.metrics_listen` | unset | Optionaler Loopback-Prometheus-Sidecar (`127.0.0.1:PORT`, `[::1]:PORT` oder `localhost:PORT`; Nicht-Loopback scheitert bei Validierung; Restart bei Änderung). |
 
-## Examples
+### `[tls]`
 
-| Datei | Zweck |
-|-------|--------|
-| [`examples/config/good.toml`](../examples/config/good.toml) | Minimales gültiges Dev-Beispiel |
-| [`examples/config/full.example.toml`](../examples/config/full.example.toml) | Kommentiertes Vollbeispiel (alle Sektionen) |
-| [`examples/config/bad_line_12.toml`](../examples/config/bad_line_12.toml) | Absichtlich ungültig (Zeilenfehler) |
-| [`examples/config/README.md`](../examples/config/README.md) | Index der Config-Beispiele |
+Der HTTPS-Listener startet **immer**. Ohne `cert_path` und `key_path` nutzt
+SeDat `state_dir/cert.pem` + `state_dir/key.pem` oder installiert beim ersten
+Start einmalig das mitgelieferte selbstsignierte Bootstrap-Zertifikat für
+`sedat.ppc.at`.
 
-Verwandt: [INSTALL.md](INSTALL.md) · [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md).
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `tls.enabled` | `true` (in `default_config.toml`) | Kennzeichnet TLS-Betrieb (HTTPS-Listener läuft immer). |
+| `tls.require_pq_kex` | `false` | Erzwingt hybrid Post-Quantum KEX (`X25519MLKEM768`, **nur TLS 1.3**, keine klassischen KEX-Gruppen). Änderung wird im Reload fail-closed abgelehnt (**Restart erforderlich**). Details: [PQC.md](PQC.md). |
+| `tls.cert_path` | unset | Statischer PEM-Zertifikatspfad (muss immer gemeinsam mit `key_path` gesetzt oder weggelassen werden). Hot-Reload-fähig. |
+| `tls.key_path` | unset | Statischer PEM-Private-Key-Pfad. |
+
+### `[acme]`
+
+ACME DNS-01 über `instant-acme` (inkl. RFC 9773 ARI). Anleitung: [ACME_DNS01.md](ACME_DNS01.md).
+
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `acme.enabled` | `false` | ACME-Renewal-Loop aktivieren. Kaltstart (`false` → `true`) erfordert **Restart**. |
+| `acme.directory` | `"staging"` | `"staging"`, `"production"`, `"pebble"` oder explizite `https://`-Directory-URL (ohne Credentials). |
+| `acme.ca_bundle` | unset | Optionales exklusives PEM-CA-Bundle für private ACME-CAs. |
+| `acme.email` | `""` | Kontakt-E-Mail für den ACME-Account. |
+| `acme.domains` | `[]` | Hostnamen und Wildcards (z. B. `["example.com", "*.example.com"]`; bei `enabled = true` mindestens ein Eintrag). |
+| `acme.dns_provider` | `"file"` | `"file"` (manuell), `"cloudflare"` oder `"webhook"`. |
+| `acme.dns_file` | `"./state/acme-dns-challenge.txt"` | Zieldatei für Challenge-TXT-Zeilen im `file`-Modus. |
+| `acme.dns_propagation_wait_secs` | `0` | Wartezeit (`0..=3600` s) nach Schreiben der TXT-Werte vor CA-Validierung (typisch `180` bei manuellem `file`-DNS). |
+| `acme.cloudflare_api_token` | unset | Cloudflare-Token (Env `SEDAT_CLOUDFLARE_API_TOKEN` hat Vorrang). |
+| `acme.cloudflare_zone_id` | unset | Optionale Cloudflare Zone-ID (überspringt Zone-Lookup per Name). |
+| `acme.dns_webhook_url` | `""` | Pflicht-`https://`-URL bei `dns_provider = "webhook"`. |
+| `acme.dns_ca_bundle` | unset | Optionales exklusives PEM-CA-Bundle für den DNS-Webhook. |
+| `acme.dns_webhook_bearer` | unset | Optionales Bearer-Token für den Webhook (Env `SEDAT_DNS_WEBHOOK_BEARER` hat Vorrang). |
+| `acme.ari` | `true` | Bevorzugt ACME ARI (`renewalInfo`), wenn die CA es unterstützt. |
+| `acme.renew_days_before` | `30` | Fallback-Erneuerung in Tagen vor `notAfter` (`1..=90`), wenn ARI nicht verfügbar ist. |
+
+### `[[routes.hosts]]` und `[[routes.hosts.paths]]`
+
+Matching: exakter `host` (case-insensitiv; unbekannte Hosts werden mit `404`
+abgelehnt), danach **längster Pfad-Prefix** mit Pfadgrenzen-Prüfung.
+
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `host` | Pflicht | Virtual-Host-Name (muss bei HTTPS auch mit TLS-SNI übereinstimmen, sonst `421`). |
+| `prefix` | Pflicht | Pfad-Prefix ab `/` (ohne `..`). |
+| `upstream` | Pflicht | Einzel-Upstream (`http://host:port` oder `https://host:port`). |
+| `upstreams` | `[]` | Optionaler Upstream-Pool (max. 32 Einträge; ersetzt `upstream`, wenn nicht leer). |
+| `upstream_policy` | `"first"` | Pool-Auswahl: `"first"`, `"rr"` (`round_robin`/`round-robin`) oder `"random"`. |
+| `upstream_health_interval_secs` | `0` | Aktives Health-Probe-Intervall in Sekunden (`0` = aus). |
+| `upstream_health_method` | `"tcp"` | Probe-Art: `"tcp"`, `"head"` oder `"get"`. |
+| `upstream_health_path` | `"/"` | Pfad für `head`/`get`-Probes (muss mit `/` beginnen, sichtbares ASCII ohne Whitespace/Steuerzeichen). |
+| `upstream_health_timeout_secs` | `2` | Timeout je Health-Probe (`> 0`, wenn Intervall `> 0`). |
+| `upstream_health_passive` | `true` | Wertet echte Weiterleitungs-Fehler/Erfolge für den Pool-Zustand aus. |
+| `upstream_health_fail_threshold` | `3` | Aufeinanderfolgende Transport-/Gateway-Fehler bis `down` (`> 0`). |
+| `upstream_health_recover_threshold` | `1` | Aufeinanderfolgende Erfolge bis wieder `up` (`> 0`). |
+| `retry_max` | `0` | Zusätzliche Versuche nach erstem Fehlschlag (`0` = kein Retry). |
+| `retry_backoff_ms` | `0` | Wartezeit zwischen Retries (ms). |
+| `retry_methods` | `[]` | Erlaubte Methoden für Retries (leer = `GET`, `HEAD`; max. 16 Einträge). |
+| `upstream_allowlist` | `[]` | Optionaler Peer-Pin (IP, CIDR oder Hostname); fail-closed gegen DNS-Rebinding. |
+| `upstream_dns_refresh_secs` | `60` | Re-Resolve-Intervall für DNS/Hostname-Pins (`0` = jedes Connect neu auflösen). |
+| `upstream_mtls_cert` / `upstream_mtls_key` | `""` | Optionales mTLS-Client-Zertifikatspaar (nur mit `https://`-Upstreams; beide oder keines). |
+| `upstream_mtls_ca` | `""` | Optionale PEM-CA zur Prüfung des HTTPS-Upstream-Zertifikats (leer = `webpki-roots`). |
+| `response_headers` | `[]` | Feste Antwort-Header `{ name, value }` (max. 32; nach `[security_headers]` angewendet; Hop-by-Hop verboten). |
+| `max_body_bytes` | unset | Routenspezifisches Request-Body-Limit (überschreibt `[limits].max_body_bytes`). |
+| `max_response_body_bytes` | unset | Antwort-Body-Limit (`0` = unbegrenzt für SSE/Streaming; unset = wie `max_body_bytes`). |
+| `request_timeout_secs` | unset | Routenspezifisches Gesamt-Timeout (überschreibt `[limits].request_timeout_secs`). |
+| `response_timeout_secs` | unset | Routenspezifisches Upstream-Antwort-Timeout (Header + Body-Stream). |
+| `response_idle_timeout_secs` | unset | Leerlauf-Timeout zwischen Upstream-Body-Chunks (unset = `[limits].idle_timeout_secs`). |
+| `client_allowlist` / `client_denylist` | `[]` | IP/CIDR-Clientfilter (nur IPs/CIDRs, keine Hostnamen; Deny vor Allow; Treffer → `403`). |
+| `rate_limit_per_ip` / `rate_limit_burst` | unset | Zusätzliches routenspezifisches Token-Bucket je `host+prefix+IP` (`429`, keine separaten Ban-Strikes). |
+
+### `[proxy_protocol]`
+
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `outbound` | `"v2"` | Zum Upstream: `"off"`, `"v1"` oder `"v2"` (bei `https://`-Upstreams automatisch übersprungen). |
+| `inbound_enabled` | `false` | Inbound PROXY von vorgelagertem Load-Balancer akzeptieren. |
+| `inbound_allowlist` | `[]` | Pflicht-CIDRs bei `inbound_enabled = true` (leer → Validierungsfehler). |
+| `inbound_placement` | `"before_tls"` | `"before_tls"` oder `"after_tls"` (PP2 über TLS). |
+
+### `[limits]`
+
+| Feld | Standard | Beschreibung |
+|---|---|---|
+| `max_connections` | `1024` | Max. gleichzeitige Verbindungen (`> 0`; mit `MemoryMax`/`LimitNOFILE` abstimmen). |
+| `max_header_bytes` | `16384` | Max. gesamte Header-Größe pro Request (`431`). |
+| `max_headers` | `100` | Max. Anzahl Header pro Request (`431`). |
+| `max_body_bytes` | `1048576` | Max. Request-/Response-Body-Größe in Bytes (`413`). |
+| `request_timeout_secs` | `30` | Gesamt-Timeout für Anfragen (`504`). |
+| `idle_timeout_secs` | `60` | Leerlauf-/Header-Lese-Timeout. |
+| `rate_limit_per_ip` / `rate_limit_burst` | `100` / `20` | Token-Bucket je verifizierter Client-IP (`429`). |
+| `ban_after_rate_limit_strikes` | `20` | Temporäre Sperre nach N Rate-Limit-Ablehnungen in Folge (`0` = aus). |
+| `ban_on_attack_strikes` | `1` | Sofort-Sperre nach N Angriffs-Denys (Smuggling, Header-Bomb, Traversal, SNI≠Host; `0` = aus). |
+| `ban_duration_secs` | `60` | Sperrdauer in Sekunden (`> 0`, wenn Rate-Limit-Bans aktiv). |
+| `ban_extend_while_banned` | `true` | Sliding-TTL: weitere Zugriffe während der Sperre setzen TTL auf `now + ban_duration_secs`. |
+| `ban_extend_min_interval_secs` | `1` | Mindestabstand zwischen `ip_ban_extend`-Audit-Einträgen je IP. |
+| `ban_share_path` | `""` | Gemeinsame HMAC-geschützte JSON-Sperrdatei für mehrere Instanzen (leer = aus). |
+| `ban_share_secret` / `ban_share_secret_file` | `""` | Pflicht-Secret für `ban_share_path` (Env `SEDAT_BAN_SHARE_SECRET` hat Vorrang). |
+| `ban_share_poll_secs` | `2` | Abruf-Intervall der geteilten Sperrdatei in Sekunden. |
+| `max_h3_connections` / `max_h3_streams` | `512` / `100` | Separate Limits für HTTP/3 (QUIC). |
+
+### `[hardening]`, `[security_headers]`, `[embedded_docs]`, `[experimental]`, `[logging]`
+
+| Sektion / Feld | Standard | Beschreibung |
+|---|---|---|
+| `hardening.landlock` | `"auto"` | `"auto"`, `"off"` oder `"required"` (Linux-Dateisystem-Sandbox; **Restart** bei Änderung). |
+| `hardening.seccomp` | `"auto"` | `"auto"`, `"off"` oder `"required"` (Seccomp-BPF-Syscall-Allowlist; **Restart** bei Änderung). |
+| `security_headers.enabled` | `true` | Edge-eigene Browser-Sicherheitsheader (überschreiben Upstream). Leerstring lässt einzelnen Header weg. |
+| `security_headers.content_security_policy` | restriktiv (`default-src 'self' …`) | CSP-Wert. |
+| `security_headers.strict_transport_security` | `"max-age=31536000; includeSubDomains"` | Nur auf TLS-Antworten gesetzt. |
+| `security_headers.permissions_policy` | restriktive Feature-Sperre | Permissions-Policy-Wert. |
+| `security_headers.referrer_policy` | `"strict-origin-when-cross-origin"` | Referrer-Policy-Wert. |
+| `embedded_docs.enabled` | `true` | Eingebettete Dokumentation unter `sedat_path` (`/sedat`) und `seda_path` (`/seda`). |
+| `experimental.h3` | `false` | HTTP/3 (QUIC) aktivieren (Binary braucht `--features http3`; **Restart** bei Änderung). |
+| `logging.level` | `"info"` | `error`, `warn`, `info`, `debug` oder `trace`. |
+| `logging.request_id` / `request_id_header` | `true` / `"x-request-id"` | Korrelations-ID erzeugen/weiterreichen (nach PROXY-Framing) und im Response spiegeln. |
+| `logging.audit_jsonl` | `""` | Append-only JSONL-Audit-Datei (leer = aus; empfohlen unter `state_dir`). |
+| `logging.audit_jsonl_max_bytes` | `10485760` | Größen-Rotation nach `*.jsonl.1` (`0` = aus). |
+| `logging.audit_jsonl_max_age_secs` | `0` | Alters-Rotation zusätzlich zur Größe (`0` = aus; z. B. `86400` täglich). |
+
+---
+
+## Umgebungsvariablen (Secrets)
+
+Secrets gehören bevorzugt in Umgebungsvariablen oder `0600`-Dateien statt ins
+Git-Repository:
+
+| Variable | Zweck |
+|---|---|
+| `SEDAT_ADMIN_TOKEN` | Admin-Socket (`AUTH`) und Metrics-Sidecar (`Bearer`); überschreibt `admin_token_file` und `admin_token`. |
+| `SEDAT_BAN_SHARE_SECRET` | HMAC-Key für `limits.ban_share_path`; überschreibt `ban_share_secret_file` und `ban_share_secret`. |
+| `SEDAT_CLOUDFLARE_API_TOKEN` | Cloudflare DNS-01 API-Token; überschreibt `acme.cloudflare_api_token`. |
+| `SEDAT_DNS_WEBHOOK_BEARER` | Webhook DNS-01 Bearer-Token; überschreibt `acme.dns_webhook_bearer`. |
+
+---
+
+## Verwandte Dokumentation
+
+- [INSTALL.md](INSTALL.md) · [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+- [ACME_DNS01.md](ACME_DNS01.md) · [PQC.md](PQC.md) · [MULTI_INSTANCE.md](MULTI_INSTANCE.md)

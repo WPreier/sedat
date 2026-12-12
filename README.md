@@ -16,7 +16,7 @@ limitations under the License.
 # SeDat — Sovereign European Application Platform
 
 **SeDat** (türkisch: „der Rechtschaffene“) ist die Edge-Komponente der
-**Sovereign European Application Platform**: ein minimaler, hoch sicherer
+**Sovereign European Application Platform**: ein minimaler, sicherheitsgehärteter
 Reverse-Proxy in Rust.
 
 **Hersteller:** Ing. Wolfgang Preier · Penguin Power Communication ·
@@ -31,22 +31,26 @@ Sportplatzgasse 3, 7441 Pilgersdorf, Austria · Tel. +43 664 8585826 ·
 
 Companion-Projekt: **[Seda](https://github.com/WPreier/seda)** (Static Memory Client).
 
-```
-Internet → SeDat (TLS, h1/h2/h3*, ACME DNS-01, Limits)
+```text
+Internet → SeDat (TLS 1.2/1.3 + PQ KEX, h1/h2/h3*, ACME DNS-01, Limits)
         → PROXY Protocol v2 → Seda / Mock-Seda
 ```
 
-\* HTTP/3 hinter Feature-Flag `http3` / `experimental.h3`.
+\* HTTP/3 hinter Feature-Flag `http3` und `experimental.h3 = true`.
 
 ## Status
 
-**0.2.20** — Phasen P0–P17 und die Proxy-Erweiterungen bis v0.2.20 sind implementiert. TLS ist immer an.
-Offene Freigabe und bewusst ausgelassene Punkte: [docs/STATUS.md](docs/STATUS.md).
+**0.3.0** — Vollständiger Reverse-Proxy mit immer aktivem TLS (`rustls` +
+`aws-lc-rs`, hybrider Post-Quantum KEX `X25519MLKEM768`), ACME DNS-01 + ARI,
+Upstream-Pools/Health/Retry, PROXY v2, Rate-Limits & IP-Bans (inkl. Ban-Share),
+Linux Landlock + Seccomp-BPF und gehärtetem Admin-Socket.  
+Offene Freigabe- und bewusst ausgelassene Punkte: [docs/STATUS.md](docs/STATUS.md).  
 Primärplattform: **Linux**. Windows-Entwicklung über **WSL2** oder **Docker**.
 
 ## Quick start
 
 ```bash
+# Tests & Beispiel-Konfiguration starten
 cargo test
 cargo run -- --config examples/config/good.toml --listen 127.0.0.1:8080
 ```
@@ -55,7 +59,7 @@ Docker:
 
 ```bash
 docker compose -f docker-compose.dev.yml up --build mock-seda
-docker build -f deploy/Dockerfile -t sedat:dev .
+docker build -f deploy/Dockerfile -t sedat:0.3.0 .
 ```
 
 Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
@@ -65,25 +69,25 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 | Thema | Link |
 |-------|------|
 | **Installation** | [docs/INSTALL.md](docs/INSTALL.md) |
-| **Impressum / Hersteller** | [docs/IMPRESSUM.md](docs/IMPRESSUM.md) · [AUTHORS.md](AUTHORS.md) |
-| **Update / Rollback** | [docs/UPDATE.md](docs/UPDATE.md) |
+| **Update, Migration & Rollback** | [docs/UPDATE.md](docs/UPDATE.md) |
+| **Fehlersuche / Troubleshooting** | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| **Betrieb (Admin, Metriken, Audit)** | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
+| **Konfiguration & Lifecycle** | [docs/CONFIG.md](docs/CONFIG.md) |
+| **Beispiel-TOML (vollständig)** | [examples/config/full.example.toml](examples/config/full.example.toml) |
+| **Mehrere Instanzen (Multi-Instance)** | [docs/MULTI_INSTANCE.md](docs/MULTI_INSTANCE.md) |
 | **ACME DNS-01 (Site & Wildcard)** | [docs/ACME_DNS01.md](docs/ACME_DNS01.md) · [ausführlich](docs/ACME_DNS01_AUSFUEHRLICH.md) |
 | **Post-Quantum (PQC)** | [docs/PQC.md](docs/PQC.md) · [ausführlich](docs/PQC_AUSFUEHRLICH.md) |
-| Operations | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Multi-instance (ports) | [docs/MULTI_INSTANCE.md](docs/MULTI_INSTANCE.md) |
-| Config & Lifecycle | [docs/CONFIG.md](docs/CONFIG.md) |
-| Beispiel-TOML (vollständig) | [examples/config/full.example.toml](examples/config/full.example.toml) |
-| Dev-Setup (Linux/WSL/Docker) | [docs/DEV_SETUP.md](docs/DEV_SETUP.md) |
-| Requirements | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) |
-| Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Security / Threat model | [docs/SECURITY.md](docs/SECURITY.md) · [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
-| Connection to Seda | [docs/CONNECTION.md](docs/CONNECTION.md) |
-| Decisions (ADR) | [docs/DECISIONS.md](docs/DECISIONS.md) |
-| Ideas / Roadmaps | [docs/IDEAS.md](docs/IDEAS.md) · [docs/phases/](docs/phases/) |
-| Stand und offene Punkte | [docs/STATUS.md](docs/STATUS.md) |
+| **Sicherheit & Threat Model** | [docs/SECURITY.md](docs/SECURITY.md) · [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
+| **Architektur & Entscheidungen (ADR)** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) |
+| **Verbindung zu Seda** | [docs/CONNECTION.md](docs/CONNECTION.md) |
+| **Dev-Setup (Linux / WSL2 / Docker)** | [docs/DEV_SETUP.md](docs/DEV_SETUP.md) |
+| **Anforderungen & Stand** | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) · [docs/STATUS.md](docs/STATUS.md) |
+| **Changelog & Historie** | [CHANGELOG.md](CHANGELOG.md) · [docs/IDEAS.md](docs/IDEAS.md) · [docs/phases/](docs/phases/) |
+| **Impressum / Hersteller** | [docs/IMPRESSUM.md](docs/IMPRESSUM.md) · [AUTHORS.md](AUTHORS.md) |
 
-Einstieg Prod: **INSTALL** → Beispiel-Config → **OPERATIONS**. Bestehende Installation: **UPDATE**.  
-Lokales Voll-Lab mit Seda + `ppc.at`: [examples/lab_ppc_at/](examples/lab_ppc_at/).
+**Einstieg Produktion:** [INSTALL.md](docs/INSTALL.md) → [CONFIG.md](docs/CONFIG.md) → [OPERATIONS.md](docs/OPERATIONS.md).  
+**Bestehende Installation:** [UPDATE.md](docs/UPDATE.md) · **Bei Problemen:** [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).  
+**Lokales Voll-Lab mit Seda + DNS-01:** [examples/lab_ppc_at/](examples/lab_ppc_at/).
 
 ## CLI
 

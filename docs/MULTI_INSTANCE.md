@@ -15,169 +15,152 @@ limitations under the License.
 -->
 # SeDat — Sovereign European Application Platform
 
-## Multi-Instance (ein Port ≈ ein Prozess)
+## Mehrere Instanzen auf einem Host (Multi-Instance)
 
-Ausnahme: **Port 80 + 443** bleiben bei der kanonischen Instanz `sedat`
-(HTTP-Redirect + HTTPS in einem Prozess). Alle weiteren Listener laufen als
-eigene Prozesse mit eigener Config.
+Mehrere SeDat-Prozesse können parallel auf demselben Linux-Host laufen — zum
+Beispiel:
+- **Hauptinstanz** (`sedat.service`) auf Standard-Ports (`80` / `443`) und eine
+  oder mehrere **Zusatzinstanzen** (`sedat@<id>.service`) auf getrennten Ports
+  oder für getrennte Mandanten.
+- **Parallelbetrieb neben einem bestehenden Reverse-Proxy** (z. B. nginx/Apache
+  hält `80`/`443`, während SeDat für Migration oder Test auf Ausweich-Ports wie
+  `8080`/`8443` läuft).
 
-## Naming
+---
 
-| Rolle | Name | Beispiel |
-|-------|------|----------|
-| Haupt-Edge 80/443 | `sedat` | Unit `sedat.service` |
-| Weitere Ports | `sedat@<id>` | `sedat@8443`, `sedat@lab` |
-| Instanz-ID `<id>` | Port **oder** kurzer Name | `8443`, `api`, `staging` |
+## Namens- und Pfadkonvention
 
-Nicht: `sedat2`, `sedat-extra` — immer Template `sedat@…`, damit Logs, Metrics
-und Dateipfade einheitlich bleiben.
+| Instanz | systemd-Unit | Konfiguration | Zustand (`state_dir`) | Admin-Socket |
+|---|---|---|---|---|
+| Hauptinstanz | `sedat.service` | `/etc/sedat/sedat.toml` | `/var/lib/sedat` | `/run/sedat/admin.sock` |
+| Zusatzinstanz `<id>` | `sedat@<id>.service` | `/etc/sedat/instances/<id>.toml` | `/var/lib/sedat/<id>` | `/run/sedat/admin-<id>.sock` |
 
-## Dateipfade
+**Wichtig:** Jede Instanz braucht eigene, eindeutige Werte für:
+- `server.listen`, `server.listen_tls`, `server.http_redirect_listen`
+- `server.metrics_listen` (falls aktiviert)
+- `server.state_dir` (damit `.sedat.active.toml`, `cert.pem`, `key.pem` und `acme_account.json` sich nicht überschreiben)
+- `server.admin_socket`
 
-| Artefakt | Hauptinstanz | Weitere Instanz `%i` |
-|----------|--------------|----------------------|
-| Config | `/etc/sedat/sedat.toml` | `/etc/sedat/instances/%i.toml` |
-| State | `/var/lib/sedat/` | `/var/lib/sedat/%i/` |
-| Admin-Socket | `/run/sedat/admin.sock` | `/run/sedat/%i.sock` |
-| Audit JSONL | `/var/lib/sedat/audit.jsonl` | `/var/lib/sedat/%i/audit.jsonl` |
-| Metrics (Loopback) | `127.0.0.1:9090` | `127.0.0.1:90%i` nur wenn `%i` numerisch; sonst feste freie Ports, z. B. 9091, 9092 |
-| Ban-Share (gemeinsam) | `/var/lib/sedat/shared_bans.json` | **derselbe Pfad** (+ gleiches Secret) |
+Beide Units setzen `RuntimeDirectoryPreserve=yes`, damit der Neustart einer
+Instanz den Admin-Socket einer anderen Instanz in `/run/sedat/` nicht löscht.
 
-Kein Default-`sedat.toml` mehr für Nebeninstanzen: Unit **muss**
-`--config /etc/sedat/instances/%i.toml` setzen. Die Hauptunit behält
-`/etc/sedat/sedat.toml`.
+---
 
-## systemd
+## Einrichtung einer Template-Instanz (`sedat@<id>`)
 
-- Haupt: [`deploy/sedat.service`](../deploy/sedat.service)
-- Neben: [`deploy/sedat@.service`](../deploy/sedat@.service)
+Beispiel für eine Instanz mit der ID `8443` (z. B. zweiter HTTPS-Port `8443`):
 
-```bash
-sudo systemctl enable --now sedat.service          # 80+443
-sudo systemctl enable --now sedat@8443.service
-sudo systemctl enable --now sedat@lab.service
-```
-
-Prometheus-Jobs je Metrics-Port, Label `sedat_instance="8443"` bzw. `"main"`.
-
-## Ban-Share zwischen Prozessen / Maschinen
-
-Alle Instanzen (lokal und remote), die Angreifer gemeinsam sperren sollen,
-nutzen **dieselbe** `limits.ban_share_path` + Secret (Volume/NFS oder sync).
-Siehe [P12.6](phases/P12_06_shared_ban_state.md) und fail2ban-Verhalten unten.
-
-## Fail2ban-ähnliche Sperre
-
-Siehe [OPERATIONS.md](OPERATIONS.md) „Attack bans“ und Config
-`limits.ban_on_attack_strikes` (Default **1** = sofortige Sperre bei erkanntem
-Angriff). Entsperren: TTL (`ban_duration_secs`) automatisch, oder manuell
-`unban <ip>` am Admin-Socket (propagiert über Ban-Share).
-
-## Praxis: zwei Prozesse auf `edge-01`
-
-Stand Host: **nginx** hält **80/443**; die kanonische SeDat-Hauptinstanz läuft
-daher auf Ausweichports (aktuell HTTP **`:81`**, TLS in Config **`:444`**).
-Zweite Instanz = eigener Port + eigene Config, gleiches Binary.
-
-### Layout
-
-| Unit | Ports (Beispiel) | Config | Metrics | Admin |
-|------|------------------|--------|---------|-------|
-| `sedat.service` | `81` (+ optional `444`) | `/etc/sedat/sedat.toml` | `127.0.0.1:9090` | `/run/sedat/admin.sock` |
-| `sedat@lab.service` | `8443` (TLS) oder `82` | `/etc/sedat/instances/lab.toml` | `127.0.0.1:9091` | `/run/sedat/lab.sock` |
-
-Beide: `state_dir` getrennt, **gemeinsam** `ban_share_path = "/var/lib/sedat/shared_bans.json"`
-+ Secret (`SEDAT_BAN_SHARE_SECRET` oder `ban_share_secret_file`).
-
-### Einmalig / Update auf dem Host
+### 1. Template-Unit installieren (einmalig)
 
 ```bash
-ssh root@edge-01.example.com   # bzw. root@192.0.2.10
-cd /opt/sedat
-git fetch origin && git checkout main && git pull --ff-only origin main
-
-# Backup
-cp -a /usr/local/bin/sedat /usr/local/bin/sedat.bak.$(date +%F)
-cp -a /etc/sedat/sedat.toml /etc/sedat/sedat.toml.bak.$(date +%F)
-cp -a /var/lib/sedat /var/lib/sedat.bak.$(date +%F)
-
-# Build + Binary
-cargo build --release
-systemctl stop sedat
-install -m 0755 target/release/sedat /usr/local/bin/sedat
-# Units (Haupt + Template); RuntimeDirectory für /run/sedat
-install -m 0644 deploy/sedat.service deploy/sedat@.service /etc/systemd/system/
-systemctl daemon-reload
-
-# Ban-Share Secret (einmal)
-install -d -m 0750 -o root -g sedat /var/lib/sedat
-umask 077
-openssl rand -hex 32 > /var/lib/sedat/ban_share.secret
-chown root:sedat /var/lib/sedat/ban_share.secret
-chmod 0640 /var/lib/sedat/ban_share.secret
-
-# In /etc/sedat/sedat.toml unter [limits] ergänzen:
-#   ban_on_attack_strikes = 1
-#   ban_share_path = "/var/lib/sedat/shared_bans.json"
-#   ban_share_secret_file = "/var/lib/sedat/ban_share.secret"
-#   ban_share_poll_secs = 2
-
-sedat --config /etc/sedat/sedat.toml --validate
-systemctl start sedat
-systemctl status sedat --no-pager
-/usr/local/bin/sedat --version   # erwartet 0.2.5+
+sudo cp deploy/sedat@.service /etc/systemd/system/sedat@.service
+sudo systemctl daemon-reload
 ```
 
-### Zweite Instanz (`lab`)
+### 2. Konfigurationsverzeichnis und TOML anlegen
 
 ```bash
-install -d -m 0750 -o root -g sedat /etc/sedat/instances
-install -d -m 0750 /var/lib/sedat/lab
-# Vorlage aus Hauptconfig, dann Ports/Pfade anpassen:
-cp -a /etc/sedat/sedat.toml /etc/sedat/instances/lab.toml
+sudo install -d -o root -g root -m 0755 /etc/sedat/instances
+sudo install -d -o sedat -g sedat -m 0750 /var/lib/sedat/8443
 ```
 
-In `/etc/sedat/instances/lab.toml` mindestens:
+Beispiel `/etc/sedat/instances/8443.toml`:
 
 ```toml
+schema_version = 1
+
 [server]
-listen = "0.0.0.0:82"
-listen_tls = "0.0.0.0:8443"           # greift erst bei tls/acme enabled
-# Validierung verlangt eine Adresse; Redirect startet nur bei TLS/ACME:
-http_redirect_listen = "127.0.0.1:8082"
-state_dir = "/var/lib/sedat/lab"
-admin_socket = "/run/sedat/lab.sock"
-metrics_listen = "127.0.0.1:9091"
-# user/group: wie Hauptinstanz (auf edge-01 oft auskommentiert)
+listen = "127.0.0.1:8080"
+listen_tls = "0.0.0.0:8443"
+http_redirect_listen = "127.0.0.1:8081"
+user = "sedat"
+group = "sedat"
+state_dir = "/var/lib/sedat/8443"
+admin_socket = "/run/sedat/admin-8443.sock"
+# Optional: eigener Metrics-Port
+# metrics_listen = "127.0.0.1:9091"
+
+[tls]
+enabled = true
+# cert_path = "/etc/sedat/tls/fullchain.pem"
+# key_path  = "/etc/sedat/tls/privkey.pem"
+
+[[routes.hosts]]
+host = "app.example.com"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9080"
+
+[proxy_protocol]
+outbound = "v2"
+inbound_enabled = false
+inbound_allowlist = []
 
 [limits]
+max_connections = 1024
+rate_limit_per_ip = 100
+rate_limit_burst = 20
+ban_after_rate_limit_strikes = 20
 ban_on_attack_strikes = 1
-ban_share_path = "/var/lib/sedat/shared_bans.json"
-ban_share_secret_file = "/var/lib/sedat/ban_share.secret"
-ban_share_poll_secs = 2
+ban_duration_secs = 60
+# Optional: Sperren mit der Hauptinstanz teilen (siehe unten)
+# ban_share_path = "/var/lib/sedat/shared_bans.json"
+# ban_share_secret_file = "/var/lib/sedat/ban_share.secret"
+# ban_share_poll_secs = 2
+
+[hardening]
+landlock = "auto"
+seccomp = "auto"
+
+[logging]
+level = "info"
 ```
 
-Routes/Hosts der Lab-Instanz eigenständig setzen (nicht dieselben Listener).
+### 3. Validieren und starten
 
 ```bash
-sedat --config /etc/sedat/instances/lab.toml --validate
-systemctl enable --now sedat@lab.service
-systemctl status sedat sedat@lab --no-pager
-ss -lntp | grep -E ':(81|82|444|8443|9090|9091)\b'
-echo status | socat - UNIX-CONNECT:/run/sedat/admin.sock
-echo status | socat - UNIX-CONNECT:/run/sedat/lab.sock
+sudo sedat --config /etc/sedat/instances/8443.toml --validate
+sudo systemctl enable --now sedat@8443
+sudo systemctl status sedat@8443 --no-pager
 ```
 
-Prometheus: zwei Scrape-Targets `127.0.0.1:9090` und `:9091` mit Label
-`sedat_instance="main"` bzw. `"lab"`.
+Prüfung über den Instanz-Admin-Socket:
 
-### Hinweise `edge-01`
+```bash
+printf 'ready\nstatus\nselftest\n' | sudo socat - UNIX-CONNECT:/run/sedat/admin-8443.sock
+```
 
-- **80/443 bleiben bei nginx**, bis SeDat sie übernimmt — dann Hauptinstanz
-  auf `0.0.0.0:80` / `:443` umstellen und nginx-vHost abschalten.
-- Unit braucht `RuntimeDirectory=sedat` und `ReadWritePaths=… /run/sedat`
-  (ab Deploy-Dateien v0.2.5), sonst fehlt `/run/sedat` nach Privilege-Drop.
-- ACL-WARN bei admin socket war v0.2.3 (fehlendes `chmod` in seccomp) —
-  ab **0.2.4+** behoben.
-- Ban-Share außerhalb von `state_dir/%i` braucht **0.2.6+** (Landlock erlaubt
-  Secret-Datei RO + Share-Parent RW).
+---
+
+## Gemeinsame IP-Sperren zwischen Instanzen (Ban-Share)
+
+Sollen Angriffs- und Rate-Limit-Sperren sofort über alle Instanzen auf dem
+Host (oder über ein gemeinsames Netzwerk-Dateisystem) wirken:
+
+1. Einmalig ein HMAC-Secret erzeugen:
+   ```bash
+   umask 077
+   openssl rand -hex 32 | sudo tee /var/lib/sedat/ban_share.secret >/dev/null
+   sudo chown sedat:sedat /var/lib/sedat/ban_share.secret
+   ```
+2. In **allen** teilnehmenden Instanzen denselben Pfad und dasselbe Secret
+   eintragen:
+   ```toml
+   [limits]
+   ban_share_path = "/var/lib/sedat/shared_bans.json"
+   ban_share_secret_file = "/var/lib/sedat/ban_share.secret"
+   ban_share_poll_secs = 2
+   ```
+3. Beide Units gewähren bereits `ReadWritePaths=/var/lib/sedat /run/sedat`.
+   SeDat serialisiert Schreibvorgänge prozessübergreifend per `flock`, prüft die
+   HMAC-Signatur beim Lesen und übernimmt stets die längere Ablaufzeit.
+
+Ohne `ban_share_path` führen Instanzen getrennte Sperrlisten. Hinter einem
+vorgelagerten Load-Balancer ohne Ban-Share gehören globale IP-Sperren an den
+Load-Balancer.
+
+---
+
+## Verwandte Dokumentation
+
+- [INSTALL.md](INSTALL.md) · [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
