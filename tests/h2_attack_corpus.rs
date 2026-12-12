@@ -100,7 +100,10 @@ fn h2_cfg(listen_hint: &str, upstream: &str) -> (SedatConfig, TlsState) {
                 }],
             }],
         },
-        proxy_protocol: ProxyProtocolConfig::default(),
+        proxy_protocol: ProxyProtocolConfig {
+            outbound: "off".into(),
+            ..Default::default()
+        },
         limits: {
             let mut l = sedat::config::LimitsConfig::default();
             l.max_header_bytes = 4096;
