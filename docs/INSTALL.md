@@ -96,7 +96,7 @@ sudo $EDITOR /etc/sedat/sedat.toml
 Mindestens anpassen:
 - `[server]`: `listen`, `listen_tls`, `http_redirect_listen`, `user = "sedat"`, `group = "sedat"`, `state_dir = "/var/lib/sedat"`, `admin_socket = "/run/sedat/admin.sock"`.
 - `[[routes.hosts]]`: eigene Domains und erreichbare Upstreams (z. B. Seda).
-- `[tls]` / `[acme]`: ohne statisches Zertifikatspaar startet SeDat mit dem mitgelieferten Bootstrap-Zertifikat (`sedat.ppc.at`), bis ACME oder eigene PEM-Dateien greifen. Für Let’s Encrypt zuerst `directory = "staging"` testen ([ACME_DNS01.md](ACME_DNS01.md)).
+- `[tls]` / `[acme]`: TLS ist immer an. Ohne PEM-Paar startet SeDat mit dem Bootstrap-Zertifikat `sedat.ppc.at`. **`acme.enabled` ist standardmäßig aus.** Für Let’s Encrypt zuerst Staging, Primärweg `dns_provider = "file"` (TXT in die eigene Zone); Cloudflare/Webhook nur optional ([ACME_DNS01.md](ACME_DNS01.md)). Host `kmbhelp`: [DEPLOY_KMBHELP.md](DEPLOY_KMBHELP.md).
 - `[server]` Admin-Token: für Produktion ein zufälliges Token erzeugen (Modus `0600`):
 
 ```bash
@@ -151,7 +151,7 @@ Erwartung:
 ### Image bauen
 
 ```bash
-docker build -f deploy/Dockerfile -t sedat:0.3.0 .
+docker build -f deploy/Dockerfile -t sedat:0.3.1 .
 ```
 
 Das Image nutzt Multi-Stage (`rust:bookworm` mit `cmake` → `debian:bookworm-slim`),
@@ -170,7 +170,7 @@ docker run -d --name sedat \
   --security-opt no-new-privileges:true \
   --read-only --tmpfs /tmp \
   --memory 512m --pids-limit 4096 \
-  sedat:0.3.0 --config /app/config.toml --listen 0.0.0.0:8080
+  sedat:0.3.1 --config /app/config.toml --listen 0.0.0.0:8080
 ```
 
 ### Dev-Stack mit Mock-Seda

@@ -19,7 +19,9 @@ limitations under the License.
 
 Anleitung zum Aktualisieren einer bestehenden SeDat-Installation ohne Daten-
 oder Konfigurationsverlust. Erstinstallation: [INSTALL.md](INSTALL.md).  
-Bei Problemen: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+Bei Problemen: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).  
+Host **kmbhelp**: [DEPLOY_KMBHELP.md](DEPLOY_KMBHELP.md) (kein `--resetconfig`).  
+SemVer: [ADR-012](DECISIONS.md).
 
 ---
 

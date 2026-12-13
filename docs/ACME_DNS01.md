@@ -19,7 +19,12 @@ limitations under the License.
 
 Anleitung für **eine Website (feste Hostnamen)** und für eine **komplette Domain inkl. Wildcard**. Primär Linux; Secrets nie in Git.
 
-**Reihenfolge in dieser Doku:** zuerst **manuell am eigenen DNS** (`file`), danach optional Cloudflare/Webhook.
+**Primärer Betriebsweg:** `dns_provider = "file"` — SeDat schreibt Challenge-Zeilen
+in eine Datei; der Betreiber übernimmt sie als **TXT** in die eigene Zone
+(Zone-File, `$INCLUDE` oder manueller Record). Repo-Default:
+`acme.enabled = false` (bewusst einschalten).
+
+**Zweiter Weg (optional):** Cloudflare-API oder Webhook zur Automatisierung.
 
 Ausführliche Betriebsanleitung: **[ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md)**.  
 Lokales Lab mit Hand-TXT: **[examples/lab_ppc_at/](../examples/lab_ppc_at/)**.
@@ -93,7 +98,13 @@ domains = ["example.com", "*.example.com"]
 
 5. Nach der Wartezeit meldet SeDat die Challenges ready und holt das Zertifikat. Alte TXT danach löschen.
 
-Für Auto-Renew in Produktion ist Handarbeit unpraktisch → später Cloudflare oder Webhook. Zum Lernen und für Lab/Staging mit eigenem DNS ist `file` der klare Weg.
+Mit eigenem DNS bleibt `file` der **Hauptweg** auch in Produktion: bei jeder
+Ausstellung/Renewal die neuen Zeilen aus `dns_file` in die Zone übernehmen und
+alte Challenge-TXT entfernen. Wer die Zone ohnehin per Datei pflegt, kann
+`$INCLUDE` auf `dns_file` legen (Rechte und Reload des Nameservers beachten).
+
+Cloudflare oder Webhook nur, wenn die Zone dort liegt und API-Automation gewünscht
+ist — nicht der Default.
 
 Lab-Checkliste: [examples/lab_ppc_at/README.md](../examples/lab_ppc_at/README.md).
 
@@ -150,7 +161,8 @@ SeDat `POST`et JSON mit `action` / `domain` / `fqdn` / optional `token`; Endpoin
 ## Checkliste
 
 1. `directory = "staging"`, passende `domains`.  
-2. Zuerst **`file`** + `dns_propagation_wait_secs` (z. B. 180) **oder** optional Cloudflare/Webhook.  
+2. Primär **`file`** + `dns_propagation_wait_secs` (z. B. 180) und TXT in die Zone;
+   optional Cloudflare/Webhook nur als zweiter Weg.  
 3. `--validate` → **Restart**.  
 4. TXT setzen / API abwarten → `cert` / Logs.  
 5. `production` → Restart + erneute Challenge.  

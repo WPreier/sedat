@@ -18,12 +18,16 @@ enabled = true
 # or installs the bundled self-signed certificate for sedat.ppc.at.
 
 [acme]
+# Default off. Enable only with a DNS plan. Primary path: dns_provider = "file"
+# (TXT / zone file). Cloudflare and webhook are optional second paths.
 enabled = false
 directory = "staging"
 email = "admin@example.com"
 domains = ["edge.example.com", "example.com", "www.example.com"]
-dns_provider = "file"       # file | cloudflare | webhook
+dns_provider = "file"       # file (primary) | cloudflare | webhook
 dns_file = "./state/acme-dns-challenge.txt"
+# dns_propagation_wait_secs = 180  # time to publish TXT into the zone
+# Optional automation (not the default ops path):
 # cloudflare_api_token = ""  # or SEDAT_CLOUDFLARE_API_TOKEN
 # cloudflare_zone_id = ""
 # dns_webhook_url = ""       # required when dns_provider = "webhook"

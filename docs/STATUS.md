@@ -15,11 +15,15 @@ limitations under the License.
 -->
 # SeDat — Stand und offene Punkte
 
-Stand **0.3.0**. Alle Kernphasen (**P0–P17**), Proxy-Erweiterungen,
+Stand **0.3.1**. Alle Kernphasen (**P0–P17**), Proxy-Erweiterungen,
 OS-Hardening-Korrekturen und die vollständige Betriebs-/Fehlerdokumentation
 sind umgesetzt. Diese Seite dokumentiert die aktuelle Lücke zwischen Code und
 formaler Freigabe. Historische Roadmaps bleiben als Verlauf; widerspricht eine
 ältere Datei dieser Seite, gilt diese Seite.
+
+**SemVer (ADR-012):** Bis die ACME-/Trust-Freigabe geschlossen ist, kommen
+Betriebsfixes und Doku als Patch (`0.3.x`), kompatible Features als Minor,
+bewusste Brüche als Major.
 
 ## Was läuft
 
@@ -44,7 +48,7 @@ Primärplattform ist **Linux**. Windows-Entwicklung über **WSL2** oder **Docker
 | ACME-/TLS-Freigabe | `docs/ACME_TRUST_PROFILES.md`: Entwicklungskandidat, nicht release-qualifiziert. Der automatische Pebble-Container ist nicht mehr Teil der Hosted-CI, sondern das explizite Lab-Gate `scripts/ci_pebble_issue.sh`. Falsche CA, Hostname, Signatur, Ablauf, Sperrung, leere Bundles, Rotation auf QUIC und TCP sowie Rollback sind nicht als formales Freigabeprotokoll belegt. `cargo test` ersetzt das nicht. |
 | Post-Quantum-Authentisierung | Nur Key Exchange. `tls.require_pq_kex` erzwingt `X25519MLKEM768` und TLS 1.3. Keine ML-DSA-, SLH-DSA- oder MTC-Zertifikate, keine PQ-ACME-Accounts, keine PQ-CSRs. Wartet auf Let’s Encrypt (Zielbild grob 2027). Siehe [PQC.md](PQC.md) Phase B. |
 | PQ-Betrieb | Keine Metrik der ausgehandelten KEX-Gruppe. Kein Lasttest für den teureren PQ-Handshake ([PQC.md](PQC.md) Phase C). |
-| Let’s Encrypt live | Staging mit echter Cloudflare-Zone und Zonen-Token ist nicht gelaufen. Siehe [ACME_DNS01_AUSFUEHRLICH.md](ACME_DNS01_AUSFUEHRLICH.md) Abschnitt 8. |
+| Let’s Encrypt live | Staging/Production mit **file**/TXT in die eigene Zone (Hauptweg) bzw. optional Cloudflare ist betrieblich noch nicht als Freigabelauf abgeschlossen. Siehe [ACME_DNS01.md](ACME_DNS01.md) und [DEPLOY_KMBHELP.md](DEPLOY_KMBHELP.md). |
 | Seda | Abnahme und Compose nutzen Mock-Seda (`deploy/mock-seda/`). Ein veröffentlichtes Seda-Binary ist nicht Teil dieses Repos. |
 | SBOM | `cargo cyclonedx` ist zurückgestellt. |
 

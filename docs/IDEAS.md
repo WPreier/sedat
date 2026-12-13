@@ -116,7 +116,7 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | Pingora backend | Rejected for MVP |
 | OCSP stapling as hard requirement | LE OCSP sunset |
 
-## Still open (0.3.0)
+## Still open (0.3.1)
 
 Authoritative list: [STATUS.md](STATUS.md).
 
@@ -125,7 +125,7 @@ Authoritative list: [STATUS.md](STATUS.md).
 | ACME/TLS release qualification | Trust-profile matrix is a development candidate, not a release gate |
 | PQ certificates / ACME (ML-DSA, MTC) | After Let’s Encrypt and clients; KEX hybrid is done |
 | Negotiated KEX metric and PQ load test | `docs/PQC.md` Phase C |
-| Live Let’s Encrypt + Cloudflare staging | Not executed; needs a dedicated zone and token |
+| Live Let’s Encrypt (file/TXT zone first; Cloudflare optional) | Not closed as a release gate; see STATUS / DEPLOY_KMBHELP |
 | Real Seda binary | Mock-Seda remains the in-repo double |
 | SBOM | `cargo cyclonedx` still deferred |
 

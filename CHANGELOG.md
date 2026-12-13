@@ -20,6 +20,21 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] – 2026-12-13
+
+### Added
+
+- **Deploy runbook for kmbhelp** (`docs/DEPLOY_KMBHELP.md`): backup, git pull,
+  build, install, TLS/ACME with `file`/TXT zone files, host routes, rollback.
+- **ADR-012 SemVer policy** until ACME trust qualification is closed: patch for
+  ops/docs, minor for compatible features, major for intentional breaks.
+
+### Changed
+
+- Documented ACME default `enabled = false` and **primary DNS path = `file`**
+  (TXT / own zone files). Cloudflare and webhook remain optional second paths
+  ([ACME_DNS01.md](docs/ACME_DNS01.md), default config comments).
+
 ## [0.3.0] – 2026-12-12
 
 ### Added

@@ -53,7 +53,7 @@ Automated negative tests: `tests/attack_hygiene.rs`, `tests/h2_attack_corpus.rs`
 
 - Protocols: **TLS 1.2 and 1.3 only** (1.3 preferred; TLS 1.3-only when `tls.require_pq_kex = true`).
 - No TLS 1.0/1.1, SSLv2/3.
-- Certificates: ACME **DNS-01** (staging default in dev; production explicit). Private-CA lab gate: `scripts/ci_pebble_issue.sh` ([ACME_TRUST_PROFILES.md](ACME_TRUST_PROFILES.md)). Guide: **[ACME_DNS01.md](ACME_DNS01.md)** (single host + apex/wildcard).
+- Certificates: ACME **DNS-01** when enabled (`acme.enabled` default **false**). Primary path **`file`** (TXT into own zone files); Cloudflare/webhook optional. Staging directory first; production explicit. Private-CA lab gate: `scripts/ci_pebble_issue.sh` ([ACME_TRUST_PROFILES.md](ACME_TRUST_PROFILES.md)). Guide: **[ACME_DNS01.md](ACME_DNS01.md)**.
 - **Post-quantum:** Hybrid KEX **`X25519MLKEM768`** via rustls **`aws-lc-rs`** (TLS 1.3) with classical leaf certs; LE PQ *certificates* later (MTCs ~2027). Selftest: `tls_pq_kx`. Details: **[PQC.md](PQC.md)**.
 - OCSP stapling: **not** a hard operational dependency (LE OCSP sunset).
 - Port 80: HTTPS redirect only for configured hosts (DNS-01 does not need HTTP-01).

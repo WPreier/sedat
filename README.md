@@ -40,10 +40,11 @@ Internet → SeDat (TLS 1.2/1.3 + PQ KEX, h1/h2/h3*, ACME DNS-01, Limits)
 
 ## Status
 
-**0.3.0** — Vollständiger Reverse-Proxy mit immer aktivem TLS (`rustls` +
-`aws-lc-rs`, hybrider Post-Quantum KEX `X25519MLKEM768`), ACME DNS-01 + ARI,
-Upstream-Pools/Health/Retry, PROXY v2, Rate-Limits & IP-Bans (inkl. Ban-Share),
-Linux Landlock + Seccomp-BPF und gehärtetem Admin-Socket.  
+**0.3.1** — Vollständiger Reverse-Proxy mit immer aktivem TLS (`rustls` +
+`aws-lc-rs`, hybrider Post-Quantum KEX `X25519MLKEM768`), ACME DNS-01 + ARI
+(Default aus; Primärweg TXT/Zone-File), Upstream-Pools/Health/Retry, PROXY v2,
+Rate-Limits & IP-Bans (inkl. Ban-Share), Linux Landlock + Seccomp-BPF und
+gehärtetem Admin-Socket.  
 Offene Freigabe- und bewusst ausgelassene Punkte: [docs/STATUS.md](docs/STATUS.md).  
 Primärplattform: **Linux**. Windows-Entwicklung über **WSL2** oder **Docker**.
 
@@ -59,7 +60,7 @@ Docker:
 
 ```bash
 docker compose -f docker-compose.dev.yml up --build mock-seda
-docker build -f deploy/Dockerfile -t sedat:0.3.0 .
+docker build -f deploy/Dockerfile -t sedat:0.3.1 .
 ```
 
 Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
@@ -70,6 +71,7 @@ Siehe [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
 |-------|------|
 | **Installation** | [docs/INSTALL.md](docs/INSTALL.md) |
 | **Update, Migration & Rollback** | [docs/UPDATE.md](docs/UPDATE.md) |
+| **Deploy kmbhelp** | [docs/DEPLOY_KMBHELP.md](docs/DEPLOY_KMBHELP.md) |
 | **Fehlersuche / Troubleshooting** | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | **Betrieb (Admin, Metriken, Audit)** | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | **Konfiguration & Lifecycle** | [docs/CONFIG.md](docs/CONFIG.md) |

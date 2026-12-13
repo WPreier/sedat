@@ -67,12 +67,12 @@ email = "admin@example.com"
 domains = ["example.com", "www.example.com"]
 # Apex + alle direkten Subdomains: ["example.com", "*.example.com"]
 # (Wildcard nur DNS-01; Apex zusätzlich — siehe docs/ACME_DNS01.md)
-# Provider zuerst manuell: file | optional cloudflare | webhook
+# Primärweg: file = TXT / Zone-File. Cloudflare und webhook nur optional.
 dns_provider = "file"
 dns_file = "/var/lib/sedat/acme-dns-challenge.txt"
-# Bei Hand-TXT: Wartezeit bevor die CA „ready“ erhält (0..=3600; 0 = sofort)
+# Zeit zum Eintragen der TXT-Zeilen in die Zone (0..=3600; 0 = sofort)
 dns_propagation_wait_secs = 180
-# --- Optionale Automation (statt file) ---
+# --- Optionaler Zweitweg (Automation) ---
 # dns_provider = "cloudflare"
 # dns_propagation_wait_secs = 0
 # cloudflare_api_token = ""          # besser: SEDAT_CLOUDFLARE_API_TOKEN

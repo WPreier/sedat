@@ -86,3 +86,17 @@ limitations under the License.
 
 - **Status:** Accepted
 - **Decision:** Embed `/sedat` and `/seda` docs; default 404 page; no runtime asset server required.
+
+## ADR-012: SemVer until ACME trust qualification
+
+- **Status:** Accepted (0.3.x)
+- **Context:** `0.3.0` absorbed the always-on TLS / boot-order / OPSEC-default
+  break. ACME trust profiles remain a development candidate, not a release gate.
+- **Decision:** Until the ACME/TLS qualification in [STATUS.md](STATUS.md) and
+  [ACME_TRUST_PROFILES.md](ACME_TRUST_PROFILES.md) is closed, ship operational
+  fixes and documentation as **patch** releases (`0.3.x`). Use **minor** only for
+  clearly compatible feature additions. Reserve **major** for intentional breaks
+  (config schema, trust defaults, remove of a public behavior).
+- **DNS-01 ops default:** Primary challenge path is `dns_provider = "file"`
+  (TXT into own zone files). Cloudflare and webhook stay optional second paths.
+  Repo default keeps `acme.enabled = false` until an operator opts in.
