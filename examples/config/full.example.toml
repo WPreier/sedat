@@ -202,6 +202,12 @@ strict_transport_security = "max-age=31536000; includeSubDomains"
 permissions_policy = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
 referrer_policy = "strict-origin-when-cross-origin"
 
+# ─── SNI-Durchleitung (leer = aus, Verhalten unverändert) ───────────────────
+# Siehe examples/passthrough-fleet-telemetry.toml
+# [[passthrough]]
+# sni = "telemetry.example"
+# upstream = "127.0.0.1:4443"
+
 # ─── Logging / Audit ────────────────────────────────────────────────────────
 [logging]
 level = "info"

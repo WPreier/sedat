@@ -837,14 +837,25 @@ fn format_status(state: &AdminState) -> String {
     let snap = state.upstream_health.snapshot();
     let up = snap.iter().filter(|(_, u)| *u).count();
     let down = snap.len().saturating_sub(up);
-    format!(
+    let mut text = format!(
         "OK sedat {} connections={} listen={} tls_enabled={} h3={} upstreams_up={up} upstreams_down={down}{restart_note}\n",
         crate::VERSION,
         state.limiter.active_connections(),
         cfg.server.listen,
         state.tls.is_some() || cfg.tls.enabled || cfg.acme.enabled,
         cfg.experimental.h3
-    )
+    );
+    if cfg.passthrough.is_empty() {
+        text
+    } else {
+        for entry in &cfg.passthrough {
+            text.push_str(&format!(
+                "passthrough {} pq: not enforced (passthrough)\n",
+                entry.sni
+            ));
+        }
+        text
+    }
 }
 
 fn format_upstreams(state: &AdminState) -> String {
@@ -932,6 +943,28 @@ pub fn prometheus_text(state: &AdminState) -> String {
         state.limiter.rate_limited_total(),
         state.limiter.ban_hits_total(),
     );
+    let (pt_opened, pt_active, pt_in, pt_out) = state.audit.passthrough_totals();
+    out.push_str(&format!(
+        "# HELP sedat_passthrough_opened_total Spliced SNI passthrough connections.\n\
+         # TYPE sedat_passthrough_opened_total counter\n\
+         sedat_passthrough_opened_total {pt_opened}\n\
+         # HELP sedat_passthrough_active Spliced SNI passthrough connections in flight.\n\
+         # TYPE sedat_passthrough_active gauge\n\
+         sedat_passthrough_active {pt_active}\n\
+         # HELP sedat_passthrough_bytes_in_total Bytes copied from client to passthrough upstream.\n\
+         # TYPE sedat_passthrough_bytes_in_total counter\n\
+         sedat_passthrough_bytes_in_total {pt_in}\n\
+         # HELP sedat_passthrough_bytes_out_total Bytes copied from passthrough upstream to client.\n\
+         # TYPE sedat_passthrough_bytes_out_total counter\n\
+         sedat_passthrough_bytes_out_total {pt_out}\n\
+         # HELP sedat_passthrough_rejected_total Passthrough connections rejected before or instead of a splice.\n\
+         # TYPE sedat_passthrough_rejected_total counter\n"
+    ));
+    for (reason, v) in state.audit.passthrough_reject_gauges() {
+        out.push_str(&format!(
+            "sedat_passthrough_rejected_total{{reason=\"{reason}\"}} {v}\n"
+        ));
+    }
     // P16.1: fixed-cardinality restart-only drift (same keys as P15.3 selftest/status).
     out.push_str(
         "# HELP sedat_restart_required Restart required for this boot-bound config key (1=yes).\n\
@@ -1044,6 +1077,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         sample_state_with(cfg, AuditSink::disabled())
     }
@@ -1318,6 +1352,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         let state = sample_state_with(cfg, audit.clone());
 
@@ -1377,6 +1412,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token = "good-token".into();
         let dir = tempfile::tempdir().unwrap();
@@ -1450,6 +1486,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -1503,6 +1540,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token = "ban-token".into();
         let mut state = sample_state_with(cfg, audit);
@@ -1716,6 +1754,7 @@ upstream = "http://127.0.0.1:9"
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token_file = token_path.to_string_lossy().into();
         cfg.server.admin_token_overlap_secs = 120;
@@ -1768,6 +1807,7 @@ upstream = "http://127.0.0.1:9"
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -1820,6 +1860,7 @@ upstream = "http://127.0.0.1:9"
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token = "metrics-secret".into();
         let state = sample_state_with(cfg, audit);

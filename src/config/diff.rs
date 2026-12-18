@@ -375,7 +375,30 @@ pub fn security_diff(old: &SedatConfig, new: &SedatConfig) -> Vec<SecurityChange
     let new_routes = route_summary(new);
     push(&mut out, "routes.upstreams", &old_routes, &new_routes);
 
+    let old_pass = passthrough_summary(old);
+    let new_pass = passthrough_summary(new);
+    push(&mut out, "passthrough", &old_pass, &new_pass);
+
     out
+}
+
+fn passthrough_summary(cfg: &SedatConfig) -> String {
+    cfg.passthrough
+        .iter()
+        .map(|entry| {
+            format!(
+                "{}->{}:pp={}:max={}:idle={}s:dur={}s:rate={}",
+                entry.sni,
+                entry.upstream,
+                entry.proxy_protocol_outbound,
+                entry.max_connections,
+                entry.idle_timeout_secs,
+                entry.max_duration_secs,
+                entry.rate_limit_per_ip
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 fn route_summary(cfg: &SedatConfig) -> String {

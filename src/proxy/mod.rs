@@ -14,6 +14,7 @@
 //! HTTP reverse-proxy core (HTTP/1.1 + HTTP/2 capable via hyper).
 
 mod forward;
+mod passthrough;
 mod pool;
 mod proxy_protocol;
 mod request_id;
@@ -23,6 +24,10 @@ mod upstream_mtls;
 mod upstream_pin;
 
 pub use forward::{proxy_request, BoxError, ForwardBody, ProxyError, RequestIdFwd};
+pub use passthrough::{
+    maybe_passthrough, peek_client_hello, HelloKind, HelloPeek, PassthroughAction, PassthroughGate,
+    PASSTHROUGH_HELLO_MAX, PASSTHROUGH_HELLO_TIMEOUT,
+};
 pub use pool::{
     configured_upstreams, method_retryable, ordered_attempts, pool_members, run_health_loop,
     UpstreamHealth, DEFAULT_RETRY_METHODS,
@@ -82,6 +87,8 @@ pub struct ProxyState {
     pub dns_cache: DnsCache,
     /// Upstream pool health + RR counters (S-03 / S-04).
     pub upstream_health: Arc<UpstreamHealth>,
+    /// Per-SNI cap for spliced passthrough connections.
+    pub passthrough_gate: Arc<PassthroughGate>,
 }
 
 impl ProxyState {
@@ -120,6 +127,7 @@ impl ProxyState {
             audit,
             dns_cache: DnsCache::new(),
             upstream_health: Arc::new(UpstreamHealth::new()),
+            passthrough_gate: Arc::new(PassthroughGate::new()),
         }
     }
 }

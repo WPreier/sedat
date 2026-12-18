@@ -174,6 +174,7 @@ fn cfg_https(upstream: &str, cert: &str, key: &str, ca: &str) -> SedatConfig {
         logging: Default::default(),
         hardening: Default::default(),
         security_headers: Default::default(),
+        passthrough: vec![],
     }
 }
 

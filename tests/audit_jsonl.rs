@@ -65,6 +65,7 @@ fn test_config(upstream: &str, audit_path: &str) -> SedatConfig {
         logging,
         hardening: Default::default(),
         security_headers: Default::default(),
+        passthrough: vec![],
     }
 }
 

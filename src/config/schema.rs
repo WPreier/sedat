@@ -53,6 +53,64 @@ pub struct SedatConfig {
     /// Browser security response headers (CSP, HSTS, …) injected by SeDat.
     #[serde(default)]
     pub security_headers: SecurityHeadersConfig,
+    /// SNI passthrough entries (raw TCP after ClientHello; TLS is not terminated).
+    ///
+    /// Empty by default: the HTTPS accept path does not peek at the ClientHello.
+    #[serde(default)]
+    pub passthrough: Vec<PassthroughRoute>,
+}
+
+/// One `[[passthrough]]` entry: exact SNI name forwarded byte-for-byte to `upstream`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PassthroughRoute {
+    /// Exact TLS SNI (lowercase, no wildcard).
+    pub sni: String,
+    /// `host:port` of the upstream that terminates TLS itself.
+    pub upstream: String,
+    /// Outbound PROXY header written before the ClientHello: `off` or `v2`.
+    #[serde(default = "default_passthrough_proxy")]
+    pub proxy_protocol_outbound: String,
+    /// Cap on simultaneous spliced connections for this name.
+    #[serde(default = "default_passthrough_max_conn")]
+    pub max_connections: u32,
+    /// TCP connect timeout to the upstream, seconds.
+    #[serde(default = "default_passthrough_connect")]
+    pub connect_timeout_secs: u64,
+    /// Idle timeout on the spliced connection, seconds.
+    #[serde(default = "default_passthrough_idle")]
+    pub idle_timeout_secs: u64,
+    /// Hard cap on splice duration, seconds.
+    #[serde(default = "default_passthrough_duration")]
+    pub max_duration_secs: u64,
+    /// Client IP/CIDR allowlist. Empty allows any client that is not denied.
+    #[serde(default)]
+    pub client_allowlist: Vec<String>,
+    /// Client IP/CIDR denylist, applied before the allowlist.
+    #[serde(default)]
+    pub client_denylist: Vec<String>,
+    /// Extra token bucket for new passthrough connections from one IP.
+    /// `0` uses only the global `[limits]` bucket.
+    #[serde(default)]
+    pub rate_limit_per_ip: u32,
+    /// Upstream pin. Empty means loopback addresses only.
+    #[serde(default)]
+    pub upstream_allowlist: Vec<String>,
+}
+
+fn default_passthrough_proxy() -> String {
+    "off".into()
+}
+fn default_passthrough_max_conn() -> u32 {
+    256
+}
+fn default_passthrough_connect() -> u64 {
+    5
+}
+fn default_passthrough_idle() -> u64 {
+    300
+}
+fn default_passthrough_duration() -> u64 {
+    3600
 }
 
 /// `[server]` table.

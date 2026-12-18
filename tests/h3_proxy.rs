@@ -184,6 +184,7 @@ mod proxy {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         let limiter = Limiter::new(limits);
         let state = ProxyState::new(cfg);

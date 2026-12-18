@@ -716,6 +716,8 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
         }
     }
 
+    validate_passthrough(cfg, source)?;
+
     if cfg.limits.max_connections == 0 {
         return Err(err(1, "limits.max_connections must be > 0"));
     }
@@ -878,6 +880,179 @@ pub fn ip_in_cidr(ip: IpAddr, net: IpAddr, prefix: u8) -> bool {
             }
         }
     }
+}
+
+/// `[[passthrough]]` rules. Empty list is valid and changes nothing at runtime.
+fn validate_passthrough(cfg: &SedatConfig, source: &str) -> Result<(), ValidationError> {
+    let mut seen = std::collections::HashSet::new();
+    if cfg.tls.require_pq_kex && !cfg.passthrough.is_empty() {
+        let names: Vec<&str> = cfg.passthrough.iter().map(|p| p.sni.as_str()).collect();
+        tracing::warn!(
+            names = ?names,
+            "require_pq_kex is not enforced for passthrough names (sedat does not terminate them)"
+        );
+    }
+    for entry in &cfg.passthrough {
+        let sni = entry.sni.trim();
+        if sni != entry.sni
+            || sni != sni.to_ascii_lowercase()
+            || sni.contains('*')
+            || !host_re().is_match(sni)
+        {
+            return Err(err(
+                find_line(source, &entry.sni),
+                format!(
+                    "passthrough sni `{sni}` must be an exact lowercase name without a wildcard"
+                ),
+            ));
+        }
+        if !seen.insert(sni.to_string()) {
+            return Err(err(
+                find_line(source, sni),
+                format!("duplicate passthrough sni `{sni}`"),
+            ));
+        }
+        if cfg
+            .routes
+            .hosts
+            .iter()
+            .any(|h| h.host.eq_ignore_ascii_case(sni))
+        {
+            return Err(err(
+                find_line(source, sni),
+                format!("passthrough sni `{sni}` is also a routes host"),
+            ));
+        }
+        if cfg.acme.domains.iter().any(|d| d.eq_ignore_ascii_case(sni)) {
+            return Err(err(
+                find_line(source, sni),
+                format!("passthrough sni `{sni}` is also an acme domain"),
+            ));
+        }
+        match entry.proxy_protocol_outbound.as_str() {
+            "off" | "v2" => {}
+            other => {
+                return Err(err(
+                    find_line(source, other),
+                    format!("passthrough proxy_protocol_outbound must be off|v2, got `{other}`"),
+                ));
+            }
+        }
+        if entry.max_connections == 0 || entry.max_connections > 100_000 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough max_connections must be 1..=100000",
+            ));
+        }
+        if entry.connect_timeout_secs == 0 || entry.connect_timeout_secs > 120 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough connect_timeout_secs must be 1..=120",
+            ));
+        }
+        if entry.idle_timeout_secs == 0 || entry.idle_timeout_secs > 86_400 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough idle_timeout_secs must be 1..=86400",
+            ));
+        }
+        if entry.max_duration_secs == 0 || entry.max_duration_secs > 604_800 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough max_duration_secs must be 1..=604800",
+            ));
+        }
+        if entry.client_allowlist.len() > 64 || entry.client_denylist.len() > 64 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough client allow/deny lists are capped at 64 entries",
+            ));
+        }
+        for cidr in entry
+            .client_allowlist
+            .iter()
+            .chain(entry.client_denylist.iter())
+        {
+            if !is_cidr_entry(cidr) {
+                return Err(err(
+                    find_line(source, cidr),
+                    format!("invalid passthrough client net entry `{cidr}`"),
+                ));
+            }
+        }
+        if entry.upstream_allowlist.len() > 64 {
+            return Err(err(
+                find_line(source, &entry.sni),
+                "passthrough upstream_allowlist is capped at 64 entries",
+            ));
+        }
+        for pin in &entry.upstream_allowlist {
+            if !is_allowlist_entry(pin) {
+                return Err(err(
+                    find_line(source, pin),
+                    format!("invalid passthrough upstream_allowlist entry `{pin}`"),
+                ));
+            }
+        }
+        let (host, port) = parse_passthrough_upstream(&entry.upstream).ok_or_else(|| {
+            err(
+                find_line(source, &entry.upstream),
+                format!(
+                    "passthrough upstream `{}` must be host:port",
+                    entry.upstream
+                ),
+            )
+        })?;
+        if port == 0 {
+            return Err(err(
+                find_line(source, &entry.upstream),
+                "passthrough upstream port must be 1..=65535",
+            ));
+        }
+        let loopback_name = host.eq_ignore_ascii_case("localhost")
+            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if !loopback_name && entry.upstream_allowlist.is_empty() {
+            return Err(err(
+                find_line(source, &entry.upstream),
+                "passthrough upstream must be loopback, or set upstream_allowlist",
+            ));
+        }
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if !ip.is_loopback()
+                && !entry.upstream_allowlist.is_empty()
+                && !ip_in_allowlist(ip, &entry.upstream_allowlist)
+            {
+                return Err(err(
+                    find_line(source, &entry.upstream),
+                    format!("passthrough upstream `{host}` is outside upstream_allowlist"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Split `host:port` or `[ipv6]:port`.
+fn parse_passthrough_upstream(raw: &str) -> Option<(String, u16)> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.contains("://") {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:")?;
+        (host.to_string(), port)
+    } else {
+        let (host, port) = raw.rsplit_once(':')?;
+        (host.to_string(), port)
+    };
+    if host.is_empty() || host.contains('/') || host.contains(' ') {
+        return None;
+    }
+    let port = port.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some((host, port))
 }
 
 #[cfg(test)]
@@ -1301,5 +1476,32 @@ response_headers = [
             err.to_string().contains("reserved") || err.to_string().contains("hop"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn passthrough_rejects_route_collision_and_accepts_loopback() {
+        let bad = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "telemetry.example"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:9"
+[[passthrough]]
+sni = "telemetry.example"
+upstream = "127.0.0.1:4443"
+"#;
+        let err = parse_toml(bad).unwrap_err();
+        assert!(err.to_string().contains("also a routes host"), "{err}");
+
+        let ok = r#"
+schema_version = 1
+[[passthrough]]
+sni = "telemetry.example"
+upstream = "127.0.0.1:4443"
+"#;
+        let cfg = parse_toml(ok).expect("loopback passthrough");
+        assert_eq!(cfg.passthrough[0].proxy_protocol_outbound, "off");
+        assert_eq!(cfg.passthrough[0].max_connections, 256);
     }
 }

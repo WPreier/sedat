@@ -60,6 +60,7 @@ fn cfg(upstream: &str, allowlist: Vec<String>) -> SedatConfig {
         logging: Default::default(),
         hardening: Default::default(),
         security_headers: Default::default(),
+        passthrough: vec![],
     }
 }
 

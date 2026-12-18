@@ -145,6 +145,22 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         ),
     ));
 
+    for entry in &cfg.passthrough {
+        checks.push(check(
+            "passthrough_pq",
+            true,
+            format!("{} pq: not enforced (passthrough)", entry.sni),
+        ));
+        let tcp = match parse_host_port(&entry.upstream)
+            .and_then(|(host, port)| resolve_addrs(&host, port).ok())
+            .and_then(|addrs| tcp_connect(&addrs).ok())
+        {
+            Some(_) => (true, format!("{} tcp up", entry.upstream)),
+            None => (false, format!("{} tcp down", entry.upstream)),
+        };
+        checks.push(check("passthrough_upstream", tcp.0, tcp.1));
+    }
+
     for (name, addr) in [
         ("listen", cfg.server.listen.as_str()),
         ("listen_tls", cfg.server.listen_tls.as_str()),
@@ -522,6 +538,16 @@ fn collect_upstream_targets(cfg: &crate::config::SedatConfig) -> Vec<UpstreamTar
     out
 }
 
+fn parse_host_port(raw: &str) -> Option<(String, u16)> {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:")?;
+        return Some((host.to_string(), port.parse().ok()?));
+    }
+    let (host, port) = raw.rsplit_once(':')?;
+    Some((host.to_string(), port.parse().ok()?))
+}
+
 fn resolve_addrs(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     let (tx, rx) = mpsc::channel();
     let host = host.to_string();
@@ -725,6 +751,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -761,6 +788,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = file.to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -785,6 +813,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -819,6 +848,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("admin.sock").to_string_lossy().into();
@@ -847,6 +877,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         let state = state_with_cfg(cfg);
@@ -871,6 +902,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();
@@ -920,6 +952,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.state_dir = dir.path().to_string_lossy().into();
         cfg.server.admin_socket = dir.path().join("a.sock").to_string_lossy().into();

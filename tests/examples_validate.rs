@@ -32,6 +32,7 @@ fn shipped_valid_configs_parse_cleanly() {
         "examples/config/full.example.toml",
         "examples/acme_staging/sedat.toml",
         "examples/lab_ppc_at/config/sedat.toml",
+        "examples/passthrough-fleet-telemetry.toml",
     ] {
         let text = repo_file(rel);
         parse_toml(&text).unwrap_or_else(|e| panic!("{rel} failed validation: {e}"));

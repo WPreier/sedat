@@ -94,7 +94,35 @@ struct Inner {
     proxy_deny: [AtomicU64; PROXY_DENY_REASON_COUNT],
     /// Per-(reason,stage) inbound PROXY reject counts (P17.3).
     proxy_reject: [AtomicU64; PROXY_REJECT_SERIES],
+    /// Spliced passthrough connections opened.
+    passthrough_opened: AtomicU64,
+    /// Currently spliced passthrough connections.
+    passthrough_active: AtomicU64,
+    /// Bytes client → upstream on spliced connections.
+    passthrough_bytes_in: AtomicU64,
+    /// Bytes upstream → client on spliced connections.
+    passthrough_bytes_out: AtomicU64,
+    /// Passthrough rejects by stable reason label.
+    passthrough_reject: [AtomicU64; PASSTHROUGH_REJECT_COUNT],
 }
+
+/// Stable Prometheus labels for passthrough rejects (P18).
+pub const PASSTHROUGH_REJECT_REASONS: &[&str] = &[
+    "ip_banned",
+    "rate_limit",
+    "client_net",
+    "max_connections",
+    "hello_timeout",
+    "hello_too_large",
+    "hello_eof",
+    "upstream_connect",
+    "upstream_pin",
+    "other",
+];
+
+const PASSTHROUGH_REJECT_COUNT: usize = 10;
+
+const _: () = assert!(PASSTHROUGH_REJECT_REASONS.len() == PASSTHROUGH_REJECT_COUNT);
 
 fn proxy_deny_index(reason: &str) -> usize {
     PROXY_DENY_REASONS
@@ -136,6 +164,11 @@ impl AuditSink {
                 dropped: AtomicU64::new(0),
                 proxy_deny: std::array::from_fn(|_| AtomicU64::new(0)),
                 proxy_reject: std::array::from_fn(|_| AtomicU64::new(0)),
+                passthrough_opened: AtomicU64::new(0),
+                passthrough_active: AtomicU64::new(0),
+                passthrough_bytes_in: AtomicU64::new(0),
+                passthrough_bytes_out: AtomicU64::new(0),
+                passthrough_reject: std::array::from_fn(|_| AtomicU64::new(0)),
             }),
         }
     }
@@ -369,6 +402,99 @@ impl AuditSink {
             "peer": peer,
             "reason": reason,
             "stage": stage,
+        }));
+    }
+
+    /// Count one opened passthrough splice.
+    pub fn record_passthrough_open(&self) {
+        self.inner
+            .passthrough_opened
+            .fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .passthrough_active
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Add spliced byte totals and drop one active splice.
+    pub fn record_passthrough_bytes(&self, bytes_in: u64, bytes_out: u64) {
+        self.inner
+            .passthrough_bytes_in
+            .fetch_add(bytes_in, Ordering::Relaxed);
+        self.inner
+            .passthrough_bytes_out
+            .fetch_add(bytes_out, Ordering::Relaxed);
+        self.inner
+            .passthrough_active
+            .fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Count a passthrough rejection. Unknown reasons land in `other`.
+    pub fn record_passthrough_reject(&self, reason: &str) {
+        let index = PASSTHROUGH_REJECT_REASONS
+            .iter()
+            .position(|&label| label == reason)
+            .unwrap_or(PASSTHROUGH_REJECT_COUNT - 1);
+        self.inner.passthrough_reject[index].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Opened splices, active splices, bytes in, bytes out.
+    #[must_use]
+    pub fn passthrough_totals(&self) -> (u64, u64, u64, u64) {
+        (
+            self.inner.passthrough_opened.load(Ordering::Relaxed),
+            self.inner.passthrough_active.load(Ordering::Relaxed),
+            self.inner.passthrough_bytes_in.load(Ordering::Relaxed),
+            self.inner.passthrough_bytes_out.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Fixed-cardinality passthrough reject counters.
+    #[must_use]
+    pub fn passthrough_reject_gauges(&self) -> Vec<(&'static str, u64)> {
+        PASSTHROUGH_REJECT_REASONS
+            .iter()
+            .enumerate()
+            .map(|(i, &reason)| {
+                (
+                    reason,
+                    self.inner.passthrough_reject[i].load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
+    /// Audit: a spliced connection started.
+    pub fn emit_passthrough_open(&self, peer: &str, sni: &str, upstream: &str) {
+        self.emit(json!({
+            "event": "passthrough_open",
+            "request_id": Value::Null,
+            "peer": peer,
+            "sni": sni,
+            "upstream": upstream,
+        }));
+    }
+
+    /// Audit: a splice ended, or a match was rejected before splice.
+    pub fn emit_passthrough_close(
+        &self,
+        peer: &str,
+        sni: &str,
+        upstream: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+        duration_ms: u64,
+        reason: &str,
+    ) {
+        self.emit(json!({
+            "event": "passthrough_close",
+            "request_id": Value::Null,
+            "peer": peer,
+            "sni": sni,
+            "upstream": upstream,
+            "bytes_in": bytes_in,
+            "bytes_out": bytes_out,
+            "duration_ms": duration_ms,
+            "reason": reason,
         }));
     }
 

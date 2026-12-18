@@ -59,6 +59,7 @@ fn test_config(upstream: &str, limits: sedat::config::LimitsConfig) -> SedatConf
         logging: Default::default(),
         hardening: Default::default(),
         security_headers: Default::default(),
+        passthrough: vec![],
     }
 }
 

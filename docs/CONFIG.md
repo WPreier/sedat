@@ -211,6 +211,42 @@ Git-Repository:
 
 ---
 
+## SNI-Durchleitung (`[[passthrough]]`)
+
+Leer lassen, wenn jeder Name von SeDat terminiert werden soll. Dann liest der
+Annahmepfad keinen ClientHello.
+
+Ein Eintrag gilt für einen exakten, kleingeschriebenen Namen ohne Wildcard.
+SeDat reicht die TCP-Verbindung unverändert an `upstream` (`host:port`) weiter.
+Dieser Name darf nicht gleichzeitig in `routes.hosts` oder `acme.domains`
+stehen. ACME, Sicherheitsköpfe, HTTP-Grenzen, HTTP/3 und Alt-Svc gelten für
+ihn nicht. IP-Sperren, Ratenbegrenzung, Allow-/Denylist und
+`max_connections` gelten weiter.
+
+`upstream` muss Loopback sein. Ein anderer Host braucht `upstream_allowlist`
+mit denselben Pin-Regeln wie eine Route. `proxy_protocol_outbound` ist `off`
+oder `v2`. `require_pq_kex` wird für diese Namen nicht erzwungen; Status und
+Selftest zeigen `pq: not enforced (passthrough)`.
+
+Beispiel: [examples/passthrough-fleet-telemetry.toml](../examples/passthrough-fleet-telemetry.toml).
+Hot-Reload nimmt Einträge auf und entfernt sie. Listen-Adressen und die
+Sandbox bleiben davon unberührt.
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `sni` | — | Exakter Name, kleingeschrieben |
+| `upstream` | — | `host:port`, Loopback oder per Allowlist gepinnt |
+| `proxy_protocol_outbound` | `off` | `off` oder `v2` vor dem ClientHello |
+| `max_connections` | `256` | Gleichzeitige Durchleitungen dieses Namens |
+| `connect_timeout_secs` | `5` | Verbindungsaufbau zum Upstream |
+| `idle_timeout_secs` | `300` | Leerlauf auf der durchgereichten Verbindung |
+| `max_duration_secs` | `3600` | Obergrenze der Verbindung |
+| `rate_limit_per_ip` | `0` | Zusätzlicher Eimer für neue Verbindungen; `0` nutzt nur `[limits]` |
+| `client_allowlist` / `client_denylist` | leer | IP oder CIDR |
+| `upstream_allowlist` | leer | Leer = nur Loopback |
+
+---
+
 ## Verwandte Dokumentation
 
 - [INSTALL.md](INSTALL.md) · [UPDATE.md](UPDATE.md) · [OPERATIONS.md](OPERATIONS.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md)

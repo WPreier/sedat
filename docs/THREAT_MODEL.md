@@ -71,6 +71,7 @@ Detailed companion to the abridged table in [SECURITY.md](SECURITY.md). Fail-clo
 | T16 | Spoofed / unauthenticated upstream | Optional HTTPS + mTLS (`upstream_mtls_*`, default off) | `tests/upstream_mtls.rs` |
 | T17 | Mass ACME renewal stampedes | Prefer ARI windows; expiry fallback (`renew_days_before`) | `tests/acme_ari.rs` |
 | T18 | Host resource exhaustion via proxy | systemd `MemoryMax`/`TasksMax`/`LimitNOFILE`; Docker mem/pids | `deploy/sedat.service`, `tests/systemd_unit.rs` |
+| T19 | Blind splice of a passthrough name | Exact SNI only; loopback or pinned upstream; no WAF or header policy on that name; ClientHello capped at 16 KiB / 5 s; miss stays on the terminating path | `tests/passthrough.rs` |
 
 ## PROXY Protocol policy (detail)
 

@@ -15,7 +15,7 @@ limitations under the License.
 -->
 # SeDat — Stand und offene Punkte
 
-Stand **0.3.1**. Alle Kernphasen (**P0–P17**), Proxy-Erweiterungen,
+Stand **0.3.2**. Alle Kernphasen (**P0–P18**), Proxy-Erweiterungen,
 OS-Hardening-Korrekturen und die vollständige Betriebs-/Fehlerdokumentation
 sind umgesetzt. Diese Seite dokumentiert die aktuelle Lücke zwischen Code und
 formaler Freigabe. Historische Roadmaps bleiben als Verlauf; widerspricht eine
@@ -58,7 +58,7 @@ Primärplattform ist **Linux**. Windows-Entwicklung über **WSL2** oder **Docker
 - Config-Signatur (E9) ist abgelehnt.
 - Zähler über Hosts hinweg: HMAC-Ban-Datei plus Prometheus, kein eigener Replikationsdienst.
 - Kein Windows-Dienst, kein Pingora, kein OCSP als Pflicht, kein öffentliches `/health` oder `/metrics`.
-- Kein WebSocket-Upgrade, keine Kompression, kein Access-Log jedes Requests. Das JSONL-Audit schreibt Sicherheitsereignisse.
+- Kein WebSocket nach TLS-Terminierung und keine Kompression. WebSocket bleibt nur erhalten, wenn der Name in `[[passthrough]]` roh durchgereicht wird. Das JSONL-Audit schreibt Sicherheitsereignisse, kein Access-Log jedes Requests.
 
 ## Ban-Share
 

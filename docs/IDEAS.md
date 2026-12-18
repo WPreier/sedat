@@ -116,12 +116,13 @@ Durable list of follow-ups after **P10–P17**. Active promotion:
 | Pingora backend | Rejected for MVP |
 | OCSP stapling as hard requirement | LE OCSP sunset |
 
-## Still open (0.3.1)
+## Still open (0.3.2)
 
 Authoritative list: [STATUS.md](STATUS.md).
 
 | Item | Notes |
 |------|-------|
+| Weg B: Client-Zertifikate in sedat prüfen und WebSocket nach Terminierung | Bewusst nicht in P18. P18 reicht den Namen roh durch (`[[passthrough]]`). |
 | ACME/TLS release qualification | Trust-profile matrix is a development candidate, not a release gate |
 | PQ certificates / ACME (ML-DSA, MTC) | After Let’s Encrypt and clients; KEX hybrid is done |
 | Negotiated KEX metric and PQ load test | `docs/PQC.md` Phase C |

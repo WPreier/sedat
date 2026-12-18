@@ -36,7 +36,7 @@ use crate::config::SedatConfig;
 use crate::limits::ConnectionGuard;
 use crate::proxy::{
     accept_with_inbound_proxy_placement, apply_inbound_after_tls, handle_request_with_tls,
-    hostname_only, PrefixedIo, ProxyState,
+    hostname_only, maybe_passthrough, PassthroughAction, PrefixedIo, ProxyState,
 };
 
 // The server KEX policy is immutable for this process once configured.
@@ -320,6 +320,10 @@ pub async fn serve_https(
                 }
             };
             let (stream, client_before_tls) = accepted;
+            let stream = match maybe_passthrough(stream, client_before_tls, &state).await {
+                PassthroughAction::Handled => return,
+                PassthroughAction::Continue(stream) => stream,
+            };
             let acceptor = tls.acceptor();
             let mut tls_stream = match tokio::time::timeout(idle, acceptor.accept(stream)).await {
                 Ok(Ok(s)) => s,

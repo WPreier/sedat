@@ -309,6 +309,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         // Clear env interference for this test when possible.
         std::env::remove_var(ADMIN_TOKEN_ENV);
@@ -359,6 +360,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token = "alpha".into();
         let live = LiveAdminTokens::from_config(&cfg);
@@ -395,6 +397,7 @@ mod tests {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         cfg.server.admin_token = "one".into();
         let live = LiveAdminTokens::from_config(&cfg);

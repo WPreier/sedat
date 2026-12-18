@@ -20,6 +20,19 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] – 2026-12-18
+
+### Added
+
+- **SNI passthrough** (`[[passthrough]]`, P18): for an exact name, sedat
+  forwards the raw TLS connection to a loopback (or pinned) upstream instead
+  of terminating it. Client certificates and WebSocket stay end to end.
+  Empty table keeps the previous accept path. `schema_version` stays 1.
+  Audit events `passthrough_open` / `passthrough_close`, Prometheus counters,
+  selftest TCP probe, and `pq: not enforced (passthrough)` when
+  `require_pq_kex` is on. Example:
+  [examples/passthrough-fleet-telemetry.toml](examples/passthrough-fleet-telemetry.toml).
+
 ## [0.3.1] – 2026-12-13
 
 ### Added

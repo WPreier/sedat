@@ -118,6 +118,7 @@ fn h2_cfg(listen_hint: &str, upstream: &str) -> (SedatConfig, TlsState) {
         logging: Default::default(),
         hardening: Default::default(),
         security_headers: Default::default(),
+        passthrough: vec![],
     };
     (cfg, tls_state)
 }

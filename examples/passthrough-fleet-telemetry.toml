@@ -1,0 +1,40 @@
+# Beispiel: ein Name wird roh durchgereicht, alle anderen bleiben terminiert.
+# Platzhalter only. Keine echten Adressen, Zertifikate oder Schlüssel.
+# schema_version bleibt 1. Ohne [[passthrough]] ändert sich nichts.
+
+schema_version = 1
+
+[server]
+listen = "127.0.0.1:8080"
+listen_tls = "127.0.0.1:8443"
+state_dir = "./state"
+admin_socket = "./state/admin.sock"
+
+[tls]
+enabled = true
+require_pq_kex = false
+
+[acme]
+enabled = false
+domains = ["app.example"]
+
+[[routes.hosts]]
+host = "app.example"
+[[routes.hosts.paths]]
+prefix = "/"
+upstream = "http://127.0.0.1:8088"
+
+# fleet-telemetry terminiert TLS selbst (Client-Zertifikat, WebSocket)
+# und lauscht nur lokal. sedat kopiert die TCP-Verbindung.
+[[passthrough]]
+sni = "telemetry.example"
+upstream = "127.0.0.1:4443"
+proxy_protocol_outbound = "off"
+max_connections = 256
+connect_timeout_secs = 5
+idle_timeout_secs = 300
+max_duration_secs = 3600
+rate_limit_per_ip = 0
+# upstream_allowlist = ["10.0.0.0/8"]   # nur nötig, wenn upstream kein Loopback ist
+# client_allowlist = ["203.0.113.0/24"]
+# client_denylist = []

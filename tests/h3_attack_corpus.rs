@@ -93,6 +93,7 @@ mod corpus {
             logging: Default::default(),
             hardening: Default::default(),
             security_headers: Default::default(),
+            passthrough: vec![],
         };
         let limiter = Limiter::new(limits);
         (ProxyState::new(cfg), tls_state, limiter)
