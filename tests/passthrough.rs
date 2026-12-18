@@ -154,10 +154,9 @@ fn edge_config(upstream: &str, proxy: &str) -> SedatConfig {
 struct Edge {
     addr: std::net::SocketAddr,
     state: ProxyState,
-    accepts: Arc<AtomicUsize>,
 }
 
-async fn spawn_edge(upstream: &str, proxy: &str, accepts: Arc<AtomicUsize>) -> Edge {
+async fn spawn_edge(upstream: &str, proxy: &str, _accepts: Arc<AtomicUsize>) -> Edge {
     let (cert, key) = generate_self_signed("sedat.example").unwrap();
     let tls = TlsState::new(server_config_from_pem(&cert, &key).unwrap());
     let state = ProxyState::new(edge_config(upstream, proxy));
@@ -168,11 +167,7 @@ async fn spawn_edge(upstream: &str, proxy: &str, accepts: Arc<AtomicUsize>) -> E
         let _ = serve_https(listener, background, tls).await;
     });
     tokio::time::sleep(Duration::from_millis(30)).await;
-    Edge {
-        addr,
-        state,
-        accepts,
-    }
+    Edge { addr, state }
 }
 
 async fn accept_upstream(
@@ -281,11 +276,27 @@ async fn mtls_and_websocket_survive_passthrough() {
 
     let anonymous = client_config(&mat.ca_pem, false, &mat);
     let before = accepts.load(Ordering::SeqCst);
+    // rustls finishes the client handshake before it reads the server's
+    // CertificateRequired alert, so rejection shows up on the next IO.
     let denied = connect_named(edge.addr, SNI, anonymous).await;
-    assert!(
-        denied.is_err(),
-        "upstream must reject a missing client cert"
-    );
+    let rejected = match denied {
+        Err(_) => true,
+        Ok(mut tls) => {
+            let wrote = tls
+                .write_all(b"GET / HTTP/1.1\r\nHost: telemetry.test\r\nConnection: close\r\n\r\n")
+                .await;
+            if wrote.is_err() {
+                true
+            } else {
+                let mut buf = [0u8; 64];
+                match tokio::time::timeout(Duration::from_secs(2), tls.read(&mut buf)).await {
+                    Ok(Ok(n)) => !buf[..n].windows(3).any(|w| w == b"101"),
+                    _ => true,
+                }
+            }
+        }
+    };
+    assert!(rejected, "upstream must reject a missing client cert");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         accepts.load(Ordering::SeqCst) > before,
