@@ -710,3 +710,122 @@ async fn all_upstreams_down_returns_503() {
     let resp = sender.send_request(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+async fn spawn_proxy(cfg: SedatConfig) -> std::net::SocketAddr {
+    let state = ProxyState::new(cfg);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = listener.accept().await.unwrap();
+            let st = state.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req| {
+                    let st = st.clone();
+                    async move { handle_request(req, peer, st, None).await }
+                });
+                let _ = http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    addr
+}
+
+async fn get_path(proxy: std::net::SocketAddr, path: &str) -> String {
+    let stream = tokio::net::TcpStream::connect(proxy).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::builder()
+        .uri(path)
+        .header("host", "localhost")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[tokio::test]
+async fn prefix_is_stripped_by_default_and_kept_when_disabled() {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = up.accept().await.unwrap();
+            let io = TokioIo::new(s);
+            tokio::spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(io, service_fn(mock_upstream))
+                    .await;
+            });
+        }
+    });
+
+    let mut stripped = test_config(&format!("http://{up_addr}"));
+    stripped.routes.hosts[0].paths[0].prefix = "/api/".into();
+    let proxy = spawn_proxy(stripped).await;
+    let body = get_path(proxy, "/api/v1?x=1").await;
+    assert!(body.contains("path=/v1"), "{body}");
+
+    let mut kept = test_config(&format!("http://{up_addr}"));
+    kept.routes.hosts[0].paths[0].prefix = "/api/".into();
+    kept.routes.hosts[0].paths[0].strip_prefix = false;
+    let proxy = spawn_proxy(kept).await;
+    let body = get_path(proxy, "/api/v1?x=1").await;
+    assert!(body.contains("path=/api/v1"), "{body}");
+}
+
+#[tokio::test]
+async fn route_can_disable_outbound_proxy_header() {
+    let up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = up.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let seen_up = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = up.accept().await.unwrap();
+            let seen = seen_up.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = vec![0u8; 64];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                *seen.lock().unwrap() = buf[..n].to_vec();
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+            });
+        }
+    });
+
+    let mut cfg = test_config(&format!("http://{up_addr}"));
+    cfg.proxy_protocol.outbound = "v2".into();
+    cfg.routes.hosts[0].paths[0].proxy_protocol_outbound = "off".into();
+    let proxy = spawn_proxy(cfg).await;
+    let _ = get_path(proxy, "/hello").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let head = seen.lock().unwrap().clone();
+    assert!(
+        head.starts_with(b"GET "),
+        "route override must suppress the binary PROXY header, got {head:?}"
+    );
+
+    let mut cfg = test_config(&format!("http://{up_addr}"));
+    cfg.proxy_protocol.outbound = "off".into();
+    cfg.routes.hosts[0].paths[0].proxy_protocol_outbound = "v2".into();
+    let proxy = spawn_proxy(cfg).await;
+    let _ = get_path(proxy, "/hello").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let head = seen.lock().unwrap().clone();
+    assert!(
+        head.starts_with(sedat::proxy::PROXY_V2_SIG),
+        "route override must send PROXY v2, got {head:?}"
+    );
+}

@@ -472,6 +472,8 @@ mod tests {
         RouteMatch {
             host: "ex".into(),
             prefix: "/".into(),
+            strip_prefix: true,
+            proxy_protocol_outbound: String::new(),
             upstream: upstreams
                 .first()
                 .copied()

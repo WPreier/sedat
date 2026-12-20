@@ -105,6 +105,8 @@ host = "api.example.com"
 [[routes.hosts.paths]]
 prefix = "/v1"
 upstream = "http://10.0.0.20:8080"
+# strip_prefix = false                 # Originalpfad inkl. Prefix weitergeben
+# proxy_protocol_outbound = "off"      # PROXY nur für diese Route abschalten
 # Optional: Upstream-Pool mit Health-Probes, passiver Gesundheit & Retry
 # upstreams = ["http://10.0.0.20:8080", "http://10.0.0.21:8080"]
 # upstream_policy = "rr"                  # first | rr | random

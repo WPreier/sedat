@@ -120,6 +120,8 @@ abgelehnt), danach **längster Pfad-Prefix** mit Pfadgrenzen-Prüfung.
 |---|---|---|
 | `host` | Pflicht | Virtual-Host-Name (muss bei HTTPS auch mit TLS-SNI übereinstimmen, sonst `421`). |
 | `prefix` | Pflicht | Pfad-Prefix ab `/` (ohne `..`). |
+| `strip_prefix` | `true` | `true` entfernt den Prefix vor der Weitergabe (`/api/v1` wird `/v1`). `false` gibt den Originalpfad inklusive Prefix weiter. |
+| `proxy_protocol_outbound` | `""` | Leer: `[proxy_protocol].outbound` gilt. `off`, `v1` oder `v2` überschreiben das nur für diese Pfadroute. `https://`-Upstreams senden weiterhin kein PROXY. |
 | `upstream` | Pflicht | Einzel-Upstream (`http://host:port` oder `https://host:port`). |
 | `upstreams` | `[]` | Optionaler Upstream-Pool (max. 32 Einträge; ersetzt `upstream`, wenn nicht leer). |
 | `upstream_policy` | `"first"` | Pool-Auswahl: `"first"`, `"rr"` (`round_robin`/`round-robin`) oder `"random"`. |
@@ -150,7 +152,7 @@ abgelehnt), danach **längster Pfad-Prefix** mit Pfadgrenzen-Prüfung.
 
 | Feld | Standard | Beschreibung |
 |---|---|---|
-| `outbound` | `"v2"` | Zum Upstream: `"off"`, `"v1"` oder `"v2"` (bei `https://`-Upstreams automatisch übersprungen). |
+| `outbound` | `"v2"` | Zum Upstream: `"off"`, `"v1"` oder `"v2"` (bei `https://`-Upstreams automatisch übersprungen). Eine Pfadroute kann das mit `proxy_protocol_outbound` überschreiben. |
 | `inbound_enabled` | `false` | Inbound PROXY von vorgelagertem Load-Balancer akzeptieren. |
 | `inbound_allowlist` | `[]` | Pflicht-CIDRs bei `inbound_enabled = true` (leer → Validierungsfehler). |
 | `inbound_placement` | `"before_tls"` | `"before_tls"` oder `"after_tls"` (PP2 über TLS). |

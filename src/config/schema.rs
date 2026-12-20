@@ -344,6 +344,14 @@ pub struct FixedResponseHeader {
 pub struct PathRoute {
     /// Path prefix beginning with `/`.
     pub prefix: String,
+    /// When true (default), the matched prefix is removed before the request
+    /// is sent upstream. `false` forwards the original path, including the prefix.
+    #[serde(default = "default_strip_prefix")]
+    pub strip_prefix: bool,
+    /// Outbound PROXY for this path: empty inherits `[proxy_protocol].outbound`;
+    /// `off`, `v1`, or `v2` override it. HTTPS upstreams still skip PROXY.
+    #[serde(default)]
+    pub proxy_protocol_outbound: String,
     /// Upstream base URL (`http://host:port` or `https://host:port`).
     ///
     /// Default / recommended for Seda: plaintext `http://` on a private net.
@@ -456,6 +464,10 @@ fn default_upstream_dns_refresh() -> u64 {
     60
 }
 
+fn default_strip_prefix() -> bool {
+    true
+}
+
 fn default_upstream_policy() -> String {
     "first".into()
 }
@@ -488,6 +500,8 @@ impl Default for PathRoute {
     fn default() -> Self {
         Self {
             prefix: "/".into(),
+            strip_prefix: default_strip_prefix(),
+            proxy_protocol_outbound: String::new(),
             upstream: "http://127.0.0.1:1".into(),
             upstreams: vec![],
             upstream_policy: default_upstream_policy(),

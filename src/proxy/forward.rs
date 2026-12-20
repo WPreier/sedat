@@ -190,13 +190,14 @@ where
 
     let (parts, body) = req.into_parts();
 
-    // Rebuild path: strip matched prefix unless prefix is `/`.
+    // Rebuild path: strip matched prefix unless prefix is `/` or the route
+    // asks to keep it (`strip_prefix = false`).
     let orig_path = parts
         .uri
         .path_and_query()
         .map(|p| p.as_str())
         .unwrap_or("/");
-    let forward_path = if route.prefix == "/" {
+    let forward_path = if !route.strip_prefix || route.prefix == "/" {
         orig_path.to_string()
     } else {
         let stripped = orig_path.strip_prefix(&route.prefix).unwrap_or(orig_path);
@@ -209,7 +210,12 @@ where
         }
     };
 
-    let version = ProxyVersion::parse(&pp.outbound);
+    let outbound = if route.proxy_protocol_outbound.is_empty() {
+        pp.outbound.as_str()
+    } else {
+        route.proxy_protocol_outbound.as_str()
+    };
+    let version = ProxyVersion::parse(outbound);
     let refresh = Duration::from_secs(route.upstream_dns_refresh_secs);
 
     // Buffer request body when more than one attempt is possible (body is one-shot).

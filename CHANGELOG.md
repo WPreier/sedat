@@ -20,6 +20,18 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] – 2026-12-20
+
+### Added
+
+- **`strip_prefix`** on `[[routes.hosts.paths]]` (default `true`). `false`
+  forwards the original request path, including the matched prefix, so an
+  upstream mounted at `/api/` still sees `/api/...`.
+- **`proxy_protocol_outbound`** on the same path route. Empty inherits
+  `[proxy_protocol].outbound`. `off`, `v1`, or `v2` override it for that
+  route only, so a backend that rejects a binary PROXY header can be
+  excluded without turning PROXY off for every host.
+
 ## [0.3.2] – 2026-12-18
 
 ### Added

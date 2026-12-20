@@ -713,6 +713,17 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
                     ),
                 ));
             }
+            if !p.proxy_protocol_outbound.is_empty()
+                && !matches!(p.proxy_protocol_outbound.as_str(), "off" | "v1" | "v2")
+            {
+                return Err(err(
+                    find_line(source, &p.proxy_protocol_outbound),
+                    format!(
+                        "routes path `{}` proxy_protocol_outbound must be off|v1|v2, got `{}`",
+                        p.prefix, p.proxy_protocol_outbound
+                    ),
+                ));
+            }
         }
     }
 
@@ -1476,6 +1487,36 @@ response_headers = [
             err.to_string().contains("reserved") || err.to_string().contains("hop"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn route_proxy_override_rejects_unknown_mode() {
+        let bad = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/api/"
+upstream = "http://127.0.0.1:9"
+strip_prefix = false
+proxy_protocol_outbound = "v3"
+"#;
+        let err = parse_toml(bad).unwrap_err();
+        assert!(err.to_string().contains("proxy_protocol_outbound"), "{err}");
+
+        let ok = r#"
+schema_version = 1
+[[routes.hosts]]
+host = "example.com"
+[[routes.hosts.paths]]
+prefix = "/api/"
+upstream = "http://127.0.0.1:9"
+strip_prefix = false
+proxy_protocol_outbound = "off"
+"#;
+        let cfg = parse_toml(ok).unwrap();
+        assert!(!cfg.routes.hosts[0].paths[0].strip_prefix);
+        assert_eq!(cfg.routes.hosts[0].paths[0].proxy_protocol_outbound, "off");
     }
 
     #[test]

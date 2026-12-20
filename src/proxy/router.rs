@@ -22,6 +22,10 @@ pub struct RouteMatch {
     pub host: String,
     /// Matched path prefix.
     pub prefix: String,
+    /// Remove the matched prefix before forwarding. Default true.
+    pub strip_prefix: bool,
+    /// Per-path PROXY override. Empty inherits the global outbound mode.
+    pub proxy_protocol_outbound: String,
     /// Primary upstream base URL (compat / single member).
     pub upstream: String,
     /// Optional pool (empty → `[upstream]`).
@@ -113,6 +117,8 @@ pub fn resolve_route(routes: &RoutesConfig, host: &str, path: &str) -> Option<Ro
     best.map(|p| RouteMatch {
         host: vhost.host.clone(),
         prefix: p.prefix.clone(),
+        strip_prefix: p.strip_prefix,
+        proxy_protocol_outbound: p.proxy_protocol_outbound.clone(),
         upstream: p.upstream.clone(),
         upstreams: p.upstreams.clone(),
         upstream_policy: p.upstream_policy.clone(),

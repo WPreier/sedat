@@ -155,7 +155,8 @@ Prometheus-Counter `sedat_proxy_deny_total{reason="…"}`.
 |---|---|---|
 | Verbindungen vom Load-Balancer werden kommentarlos gedroppt (`sedat_proxy_reject_total`) | `proxy_protocol.inbound_enabled = false`, LB-IP fehlt in `inbound_allowlist`, oder falsches `inbound_placement` (`before_tls` vs `after_tls`). | `inbound_enabled = true` und exakte LB-CIDRs setzen. Bei PP2-über-TLS `inbound_placement = "after_tls"` wählen. |
 | Alle Clients erscheinen unter derselben LB-IP (und triggern gemeinsam Rate-Limits/Bans) | LB sendet kein PROXY Protocol oder SeDat hat `inbound_enabled = false`. | PROXY v2 am LB aktivieren und in SeDat `inbound_enabled = true` + `inbound_allowlist` konfigurieren. |
-| Backend (Seda/Mock-Seda) antwortet mit **403** oder Parse-Fehler | SeDat sendet `outbound = "v2"`, aber Backend erwartet reines HTTP (oder vertraut der SeDat-IP nicht). | Bei Backends ohne PROXY-Protocol-Support `proxy_protocol.outbound = "off"` setzen. Bei Seda/Mock-Seda `TRUST_CIDRS` um die SeDat-IP erweitern. |
+| Backend (Seda/Mock-Seda) antwortet mit **403** oder Parse-Fehler | SeDat sendet `outbound = "v2"`, aber Backend erwartet reines HTTP (oder vertraut der SeDat-IP nicht). | Bei Backends ohne PROXY-Protocol-Support `proxy_protocol.outbound = "off"` setzen, oder nur für diese Pfadroute `proxy_protocol_outbound = "off"`. Bei Seda/Mock-Seda `TRUST_CIDRS` um die SeDat-IP erweitern. |
+| Upstream sieht `/v1` statt `/api/v1` | Standard `strip_prefix = true` entfernt den gematchten Prefix vor der Weitergabe. | Auf der Pfadroute `strip_prefix = false` setzen, wenn der Upstream den Prefix selbst erwartet. |
 | Outbound PROXY kommt bei `https://`-Upstream nicht an | Absichtliches Verhalten: Bei `https://`-Upstreams überspringt SeDat Outbound-PROXY, damit TLS-ClientHello zuerst gesendet wird. | Für Seda über privates Netz `http://` + `outbound = "v2"` nutzen ([CONNECTION.md](CONNECTION.md)). |
 
 ---

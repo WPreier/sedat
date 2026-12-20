@@ -462,6 +462,12 @@ fn route_summary(cfg: &SedatConfig) -> String {
                     p.upstream_health_fail_threshold, p.upstream_health_recover_threshold
                 ));
             }
+            if !p.strip_prefix {
+                lim.push_str(" strip_prefix=false");
+            }
+            if !p.proxy_protocol_outbound.is_empty() {
+                lim.push_str(&format!(" pp={}", p.proxy_protocol_outbound));
+            }
             parts.push(format!("{}{}→{}{}{}", h.host, p.prefix, pool, pin, lim));
         }
     }

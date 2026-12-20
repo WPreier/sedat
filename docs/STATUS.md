@@ -15,7 +15,7 @@ limitations under the License.
 -->
 # SeDat — Stand und offene Punkte
 
-Stand **0.3.2**. Alle Kernphasen (**P0–P18**), Proxy-Erweiterungen,
+Stand **0.3.3**. Pfadrouten können den Prefix behalten (`strip_prefix = false`) und den ausgehenden PROXY-Header je Route überschreiben (`proxy_protocol_outbound`). Alle Kernphasen (**P0–P18**), Proxy-Erweiterungen,
 OS-Hardening-Korrekturen und die vollständige Betriebs-/Fehlerdokumentation
 sind umgesetzt. Diese Seite dokumentiert die aktuelle Lücke zwischen Code und
 formaler Freigabe. Historische Roadmaps bleiben als Verlauf; widerspricht eine
