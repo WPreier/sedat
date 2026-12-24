@@ -254,13 +254,13 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
     ));
 
     // TLS is always active at runtime: static cert/key if configured, otherwise
-    // state_dir/cert.pem (ACME or bundled bootstrap certificate).
+    // state_dir/cert.pem (ACME or local bootstrap certificate).
     if let Some(ref cert) = cfg.tls.cert_path {
         if cert.trim().is_empty() {
             checks.push(check(
                 "tls_cert_path",
                 true,
-                "no static cert_path (state_dir/ACME or bundled bootstrap cert)",
+                "no static cert_path (state_dir/ACME or local bootstrap cert)",
             ));
         } else {
             let p = Path::new(cert);
@@ -274,7 +274,7 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         checks.push(check(
             "tls_cert_path",
             true,
-            "no static cert_path (state_dir/ACME or bundled bootstrap cert)",
+            "no static cert_path (state_dir/ACME or local bootstrap cert)",
         ));
     }
     if let Some(ref key) = cfg.tls.key_path {
@@ -282,7 +282,7 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
             checks.push(check(
                 "tls_key_path",
                 true,
-                "no static key_path (state_dir/ACME or bundled bootstrap cert)",
+                "no static key_path (state_dir/ACME or local bootstrap cert)",
             ));
         } else {
             let p = Path::new(key);
@@ -296,7 +296,7 @@ pub fn run_selftest(state: &AdminState) -> SelftestReport {
         checks.push(check(
             "tls_key_path",
             true,
-            "no static key_path (state_dir/ACME or bundled bootstrap cert)",
+            "no static key_path (state_dir/ACME or local bootstrap cert)",
         ));
     }
 

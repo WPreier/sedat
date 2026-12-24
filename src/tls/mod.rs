@@ -147,24 +147,11 @@ impl TlsState {
     }
 }
 
-/// Bundled bootstrap name. Written into `state_dir` when no leaf is present.
-pub const BUNDLED_TLS_HOST: &str = "sedat.ppc.at";
+/// Generate a fresh identity for an empty state directory.
+pub const BOOTSTRAP_HOST: &str = "sedat.ppc.at";
 
-const BUNDLED_CERT_PEM: &str = include_str!("../../assets/tls/sedat.ppc.at.crt");
-const BUNDLED_KEY_PEM: &str = include_str!("../../assets/tls/sedat.ppc.at.key");
-
-/// PEM bytes of the shipped self-signed certificate for [`BUNDLED_TLS_HOST`].
-#[must_use]
-pub fn bundled_certificate_pem() -> &'static [u8] {
-    BUNDLED_CERT_PEM.as_bytes()
-}
-
-/// PEM bytes of the shipped private key for [`BUNDLED_TLS_HOST`].
-#[must_use]
-pub fn bundled_private_key_pem() -> &'static [u8] {
-    BUNDLED_KEY_PEM.as_bytes()
-}
-
+/// Only the public certificate is retained to detect legacy installations.
+const RETIRED_CERT: &[u8] = include_bytes!("../../assets/tls/sedat.ppc.at.crt");
 /// Read a PEM file. `NotFound` names the path and the setting that pointed at it.
 pub fn read_pem_file(path: &Path, what: &str) -> io::Result<Vec<u8>> {
     match fs::read(path) {
@@ -224,6 +211,12 @@ pub fn private_key_from_pem(pem: &[u8]) -> io::Result<PrivateKeyDer<'static>> {
 /// Build ServerConfig from PEM bytes.
 pub fn server_config_from_pem(cert_pem: &[u8], key_pem: &[u8]) -> io::Result<ServerConfig> {
     let certs = certs_from_pem(cert_pem)?;
+    if certs.first() == certs_from_pem(RETIRED_CERT)?.first() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "retired shared bootstrap certificate: provision a new certificate and private key before starting SeDat",
+        ));
+    }
     let key = private_key_from_pem(key_pem)?;
     build_server_config(certs, key)
 }
@@ -250,7 +243,7 @@ fn build_server_config(
     Ok(cfg)
 }
 
-/// Generate a self-signed cert for local tests (rcgen).
+/// Generate a self-signed cert for bootstrap or local tests.
 pub fn generate_self_signed(host: &str) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let cert =
         rcgen::generate_simple_self_signed(vec![host.to_string()]).map_err(io::Error::other)?;
@@ -574,12 +567,14 @@ mod tests {
     }
 
     #[test]
-    fn bundled_sedat_ppc_at_pem_loads() {
-        let cfg = server_config_from_pem(bundled_certificate_pem(), bundled_private_key_pem())
-            .expect("bundled pair");
-        assert!(!cfg.alpn_protocols.is_empty());
+    fn bootstrap_keys_are_unique_and_retired_certificate_is_rejected() {
+        let (cert, key) = generate_self_signed(BOOTSTRAP_HOST).unwrap();
+        let (_, other_key) = generate_self_signed(BOOTSTRAP_HOST).unwrap();
+        assert!(key != other_key);
+        server_config_from_pem(&cert, &key).unwrap();
+        let err = server_config_from_pem(RETIRED_CERT, &key).unwrap_err();
+        assert!(err.to_string().contains("retired shared bootstrap"));
     }
-
     #[test]
     fn self_signed_loads() {
         let (cert, key) = generate_self_signed("localhost").unwrap();

@@ -25,7 +25,7 @@ acme_account.json
 *.pem
 *.key
 !examples/**/*.pem
-!assets/tls/sedat.ppc.at.key
+# Bootstrap private keys are generated locally.
 !testdata/**/*
 
 # Logs / coverage

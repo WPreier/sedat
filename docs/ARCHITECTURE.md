@@ -41,7 +41,7 @@ Seda / upstream (localhost or private network only)
 ## Process model
 
 1. Parse CLI / load active config (fail-closed, single-threaded).
-2. Load initial TLS material (static PEM pair, `state_dir/cert.pem`, or bundled bootstrap cert).
+2. Load initial TLS material (static PEM pair, `state_dir/cert.pem`, or locally generated bootstrap cert).
 3. Bind **all** sockets synchronously (HTTP, HTTPS, redirect, optional loopback metrics sidecar, optional HTTP/3 UDP, Admin Unix socket + fail-closed ACL).
 4. Hand `state_dir` ownership to `server.user` if configured, then perform **privilege drop** (`setgroups([])`, `setgid`, `setuid`, `PR_SET_DUMPABLE=0`).
 5. Apply **Landlock** and **Seccomp-BPF** while still single-threaded so every worker thread inherits the sandbox.

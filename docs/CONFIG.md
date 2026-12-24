@@ -77,10 +77,11 @@ Schema-Version**.
 
 ### `[tls]`
 
-Der HTTPS-Listener startet **immer**. Ohne `cert_path` und `key_path` nutzt
-SeDat `state_dir/cert.pem` + `state_dir/key.pem` oder installiert beim ersten
-Start einmalig das mitgelieferte selbstsignierte Bootstrap-Zertifikat für
-`sedat.ppc.at`.
+The HTTPS listener always starts with a certificate. Configure both PEM paths
+or provide cert.pem and key.pem in the state directory. An empty directory
+triggers local generation of a self-signed certificate for sedat.ppc.at.
+Replace the legacy shared certificate and key before upgrading to 0.3.4.
+See [TLS migration](../CHANGELOG.md#034).
 
 | Feld | Standard | Beschreibung |
 |---|---|---|

@@ -20,6 +20,30 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4]
+
+- Generate a new bootstrap key per empty state directory. The old private key
+  was distributed in earlier releases and must be considered public. The
+  old public certificate remains available for detection. Startup rejects
+  that leaf certificate, including when configured through explicit paths.
+- Repair the locked dependency list for Quinn. The configuration schema is unchanged.
+
+### TLS migration
+
+Before stopping a working instance, compare the SHA-256 fingerprint of the
+configured leaf certificate with the retired public certificate.
+
+```sh
+openssl x509 -in "$ACTIVE_CERT" -noout -fingerprint -sha256
+openssl x509 -in assets/tls/sedat.ppc.at.crt -noout -fingerprint -sha256
+```
+
+If they match, provision an independent key and a new certificate before
+restarting. Rotate any other certificates that reused the published key.
+Keep valid ACME state intact. Back up the configuration and protect key files
+from other users. A generated bootstrap certificate does not establish public
+trust. Verify the served certificate and upstream health after deployment.
+
 ## [0.3.3] – 2026-12-20
 
 ### Added

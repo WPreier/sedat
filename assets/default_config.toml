@@ -15,7 +15,7 @@ admin_socket = "./state/admin.sock"
 [tls]
 enabled = true
 # Leave cert_path and key_path unset. SeDat then keeps state_dir/cert.pem
-# or installs the bundled self-signed certificate for sedat.ppc.at.
+# or generates a local self-signed certificate for sedat.ppc.at.
 
 [acme]
 # Default off. Enable only with a DNS plan. Primary path: dns_provider = "file"

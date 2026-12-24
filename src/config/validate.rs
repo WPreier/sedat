@@ -393,7 +393,7 @@ pub fn validate_config(cfg: &SedatConfig, source: &str) -> Result<(), Validation
         }
     }
 
-    // Both cert_path and key_path unset is allowed (boots with bundled/self-signed
+    // Both cert_path and key_path unset is allowed (boots with local self-signed
     // TLS or ACME); setting only one half of the pair is rejected fail-closed.
     let has_cert = cfg
         .tls

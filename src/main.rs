@@ -228,7 +228,7 @@ fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let mut installed_bundled_cert = false;
+    let mut installed_bootstrap_cert = false;
     let tls_state = match (cert_path, key_path) {
         (Some(cert), Some(key)) => {
             let sc = tls::load_server_config(Path::new(cert), Path::new(key))
@@ -237,14 +237,14 @@ fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
         (Some(cert), None) => {
             anyhow::bail!(
-                "tls.cert_path is set to {cert} but tls.key_path is empty. Set both PEM paths, or omit both so SeDat installs the bundled self-signed certificate for {}. SeDat did not start.",
-                tls::BUNDLED_TLS_HOST
+                "tls.cert_path is set to {cert} but tls.key_path is empty. Set both PEM paths, or omit both so SeDat installs the fresh self-signed certificate for {}. SeDat did not start.",
+                tls::BOOTSTRAP_HOST
             );
         }
         (None, Some(key)) => {
             anyhow::bail!(
-                "tls.key_path is set to {key} but tls.cert_path is empty. Set both PEM paths, or omit both so SeDat installs the bundled self-signed certificate for {}. SeDat did not start.",
-                tls::BUNDLED_TLS_HOST
+                "tls.key_path is set to {key} but tls.cert_path is empty. Set both PEM paths, or omit both so SeDat installs the fresh self-signed certificate for {}. SeDat did not start.",
+                tls::BOOTSTRAP_HOST
             );
         }
         (None, None) => {
@@ -252,22 +252,19 @@ fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
             let pair = match acme::load_existing_cert(&paths)? {
                 Some(pair) => pair,
                 None => {
-                    acme::persist_cert(
-                        &paths,
-                        tls::bundled_certificate_pem(),
-                        tls::bundled_private_key_pem(),
-                    )?;
-                    installed_bundled_cert = true;
+                    let (cert, key) = tls::generate_self_signed(tls::BOOTSTRAP_HOST)?;
+                    acme::persist_cert(&paths, &cert, &key)?;
+                    installed_bootstrap_cert = true;
                     info!(
-                        host = tls::BUNDLED_TLS_HOST,
+                        host = tls::BOOTSTRAP_HOST,
                         cert = %paths.cert_path.display(),
                         key = %paths.key_path.display(),
-                        "installed bundled self-signed certificate"
+                        "installed fresh self-signed certificate"
                     );
                     acme::load_existing_cert(&paths)?.ok_or_else(|| {
                         anyhow::anyhow!(
-                            "bundled certificate for {} was written to {} but could not be read back. SeDat did not start.",
-                            tls::BUNDLED_TLS_HOST,
+                            "bootstrap certificate for {} was written to {} but could not be read back. SeDat did not start.",
+                            tls::BOOTSTRAP_HOST,
                             paths.cert_path.display()
                         )
                     })?
@@ -390,7 +387,7 @@ fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
                 state_dir.display()
             )
         })?;
-        if installed_bundled_cert {
+        if installed_bootstrap_cert {
             let paths = AcmePaths::new(state_dir);
             let _ = chown_path_to_user(&paths.cert_path, user, cfg.server.group.as_deref());
             let _ = chown_path_to_user(&paths.key_path, user, cfg.server.group.as_deref());
@@ -401,7 +398,7 @@ fn run(cfg: SedatConfig, user_config: PathBuf) -> anyhow::Result<()> {
         }
     }
     #[cfg(not(unix))]
-    let _ = installed_bundled_cert;
+    let _ = installed_bootstrap_cert;
 
     // Phase 2 (still single-threaded!): drop privileges, then apply Landlock & seccomp
     // so every Tokio worker thread spawned in Phase 3 inherits the full sandbox.

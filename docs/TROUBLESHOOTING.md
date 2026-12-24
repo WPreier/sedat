@@ -97,9 +97,11 @@ Seccomp-BPF noch ein-threaded vor dem Start der Tokio-Worker.
 
 ## 4. TLS, Zertifikate & Post-Quantum KEX
 
-SeDat startet den HTTPS-Listener **immer**. Ohne `tls.cert_path`/`tls.key_path`
-nutzt es `state_dir/cert.pem` + `key.pem` oder installiert einmalig das
-mitgelieferte selbstsignierte Bootstrap-Zertifikat für `sedat.ppc.at`.
+The HTTPS listener always starts with a certificate. Configure both PEM paths
+or provide cert.pem and key.pem in the state directory. An empty directory
+triggers local generation of a self-signed certificate for sedat.ppc.at.
+Replace the legacy shared certificate and key before upgrading to 0.3.4.
+See [TLS migration](../CHANGELOG.md#034).
 
 | Symptom / Meldung | Ursache | Lösung |
 |---|---|---|
