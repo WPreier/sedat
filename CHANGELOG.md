@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deny reason **`misdirected_known_host`** in the JSONL audit log and in
   `sedat_proxy_deny_total` for these requests. `sni_host_mismatch` now only
   covers mismatches with a name that is not configured.
+- **`deploy/update-kmbhelp.sh`** installs a prebuilt binary on kmbhelp for all
+  running instances, with a check-only mode, backup and rollback
+  ([DEPLOY_KMBHELP.md](docs/DEPLOY_KMBHELP.md)).
 
 The configuration schema is unchanged. No configuration change is needed.
 

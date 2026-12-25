@@ -67,6 +67,26 @@ cp -a /var/lib/sedat /var/lib/sedat.bak.$stamp
 
 ---
 
+## Update mit fertigem Paket (empfohlen, ab 0.3.5)
+
+`deploy/update-kmbhelp.sh` erwartet das gebaute Programm `sedat` und
+`sedat.sha256` im selben Ordner. Es erkennt alle laufenden Instanzen
+(`sedat.service` und `sedat@…`), weil sie dasselbe Programm verwenden.
+
+```bash
+sudo bash update-kmbhelp.sh                      # nur prüfen, ändert nichts
+sudo bash update-kmbhelp.sh --apply              # sichern, installieren, neu starten
+sudo bash update-kmbhelp.sh --rollback <ordner>  # altes Programm zurück
+```
+
+`--apply` prüft Prüfsumme und alle Konfigurationen, sichert Programm und
+Konfiguration nach `/root/sedat-update-…`, startet die Instanzen nacheinander
+neu (die öffentliche zuletzt) und vergleicht die Antworten von `ppc.at`,
+`malama.at` und `tfb.ppc.at` mit denen vor dem Update. Bei einem Fehler kommt
+das alte Programm automatisch zurück.
+
+---
+
 ## Update (Git → Build → Install)
 
 ```bash
