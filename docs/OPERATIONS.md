@@ -106,7 +106,7 @@ Zwei sichere Wege — niemals direkt im Internet exponieren:
 | `sedat_ban_hits_total` | Counter | Während aktiver Sperre abgewiesene Requests. |
 | `sedat_audit_dropped_total` | Counter | Verworfene JSONL-Audit-Events (Lock/IO-Überlast). |
 | `sedat_restart_required{key="…"}` | Gauge | `1`, wenn ein bootgebundener Key nach Reload neu gestartet werden muss (`server.listen`, `server.listen_tls`, `server.http_redirect_listen`, `server.metrics_listen`, `hardening.landlock`, `hardening.seccomp`, `acme.enable`, `experimental.h3`). |
-| `sedat_proxy_deny_total{reason="…"}` | Counter | HTTP-Sicherheits- und Fehler-Denys nach Grund (`rate_limit`, `route_rate_limit`, `ip_banned`, `smuggling`, `header_bomb`, `absolute_uri_host_mismatch`, `path_traversal`, `missing_host`, `sni_host_mismatch`, `unknown_host_or_path`, `client_net_deny`, `body_too_large`, `upstream_ip_pin`, `upstream_all_down`, `upstream_timeout`, `upstream_error`, `other`). |
+| `sedat_proxy_deny_total{reason="…"}` | Counter | HTTP-Sicherheits- und Fehler-Denys nach Grund (`rate_limit`, `route_rate_limit`, `ip_banned`, `smuggling`, `header_bomb`, `absolute_uri_host_mismatch`, `path_traversal`, `missing_host`, `sni_host_mismatch`, `misdirected_known_host`, `unknown_host_or_path`, `client_net_deny`, `body_too_large`, `upstream_ip_pin`, `upstream_all_down`, `upstream_timeout`, `upstream_error`, `other`). |
 | `sedat_proxy_reject_total{reason="…",stage="…"}` | Counter | Pre-HTTP-Ablehnungen von Inbound-PROXY (`untrusted_or_disabled`, `plaintext_when_after_tls`, `malformed`, `other` × `plaintext`, `after_tls`, `other`). |
 | `sedat_upstream_up{upstream="…"}` | Gauge | Erreichbarkeit je Upstream-Pool-Mitglied (`1` = up, `0` = down). |
 
@@ -134,7 +134,8 @@ SeDat kombiniert Token-Bucket-Rate-Limits mit automatischen temporären
 IP-Sperren (HTTP **403**):
 
 - **Rate-Limit-Sperre:** Nach `limits.ban_after_rate_limit_strikes` (Standard `20`) aufeinanderfolgenden Rate-Limit-Ablehnungen wird die Client-IP für `ban_duration_secs` (Standard `60 s`) gesperrt. `0` deaktiviert diesen Auslöser.
-- **Angriffs-Sperre (Fail2ban-artig):** Nach `limits.ban_on_attack_strikes` (Standard `1`) Ablehnungen der Angriffsklasse (Smuggling, Header-Bomb, Path Traversal, SNI≠Host, Absolute-URI-Trick) wird die IP sofort für `ban_duration_secs` gesperrt. `0` deaktiviert diesen Auslöser. Routen-Client-Filter (`client_denylist`/`client_allowlist`) und routenspezifisches Rate-Limit lösen keine Angriffs-Sperren aus.
+- **Angriffs-Sperre (Fail2ban-artig):** Nach `limits.ban_on_attack_strikes` (Standard `1`) Ablehnungen der Angriffsklasse (Smuggling, Header-Bomb, Path Traversal, SNI≠Host mit einem nicht konfigurierten Namen, Absolute-URI-Trick) wird die IP sofort für `ban_duration_secs` gesperrt. `0` deaktiviert diesen Auslöser. Routen-Client-Filter (`client_denylist`/`client_allowlist`) und routenspezifisches Rate-Limit lösen keine Angriffs-Sperren aus.
+- **Wiederverwendete Browser-Verbindungen:** Gehören SNI und `Host` beide zu konfigurierten Seiten, antwortet SeDat mit `421` (`misdirected_known_host`), zählt aber keinen Strike. Der Browser baut danach selbst eine neue Verbindung auf.
 - **Sliding-TTL:** Mit `ban_extend_while_banned = true` (Standard) verlängert jeder weitere Zugriff einer gesperrten IP die Sperre auf `now + ban_duration_secs`.
 - **Manuelle Verwaltung:** `bans` listet aktive Sperren, `unban <ip>` entsperrt sofort.
 - **Replikation über Instanzen (Ban-Share):** Über `limits.ban_share_path` + HMAC-Secret (`SEDAT_BAN_SHARE_SECRET` oder `ban_share_secret_file`) teilen mehrere SeDat-Prozesse denselben Sperrbestand über eine atomar geschriebene, mit `flock` synchronisierte JSON-Datei (Maximum der Ablaufzeiten gewinnt). Details: [MULTI_INSTANCE.md](MULTI_INSTANCE.md).

@@ -225,6 +225,33 @@ fn is_attack_deny_reason(reason: &str) -> bool {
     )
 }
 
+/// Classify a request whose Host differs from the TLS SNI. Both cases get 421.
+///
+/// Browsers reuse an open HTTP/2 or HTTP/3 connection for another name that the
+/// certificate covers (RFC 9113 section 9.1.1) and retry on a new connection
+/// after 421. When SeDat serves both names, that is not an attack, so the
+/// reason must stay out of [`is_attack_deny_reason`]: a ban would turn the
+/// retry into a 403.
+fn sni_mismatch_reason(cfg: &SedatConfig, sni: &str, host: &str) -> &'static str {
+    let is_route = |name: &str| {
+        cfg.routes
+            .hosts
+            .iter()
+            .any(|h| h.host.eq_ignore_ascii_case(name))
+    };
+    // A passthrough name never terminates TLS here, so it can only be the Host.
+    let is_passthrough = |name: &str| {
+        cfg.passthrough
+            .iter()
+            .any(|p| p.sni.eq_ignore_ascii_case(name))
+    };
+    if is_route(sni) && (is_route(host) || is_passthrough(host)) {
+        "misdirected_known_host"
+    } else {
+        "sni_host_mismatch"
+    }
+}
+
 fn maybe_ban_on_attack(
     state: &ProxyState,
     cfg: &SedatConfig,
@@ -618,7 +645,7 @@ where
                 &cfg,
                 peer,
                 rid_ref,
-                "sni_host_mismatch",
+                sni_mismatch_reason(&cfg, sni, &host),
                 StatusCode::MISDIRECTED_REQUEST,
                 "<h1>421 Misdirected Request</h1><p>SNI/Host mismatch</p>",
                 Some(&host),

@@ -164,6 +164,7 @@ rate_limit_burst = 20
 # Nach N Rate-Limit-Treffern in Folge → Temp-Ban (0 = aus)
 ban_after_rate_limit_strikes = 20
 # Fail2ban-ähnlich: nach N Angriffs-Denys (Smuggling, Header-Bomb, …) sperren
+# Wiederverwendete Browser-Verbindungen zwischen konfigurierten Seiten zählen nicht.
 ban_on_attack_strikes = 1           # 1 = sofort; 0 = aus
 ban_duration_secs = 60              # Auto-Unban TTL
 ban_extend_while_banned = true

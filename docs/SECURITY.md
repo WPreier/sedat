@@ -111,7 +111,8 @@ Disable entirely with `security_headers.enabled = false`. See [CONFIG.md](CONFIG
 ## Rate limits & IP bans
 
 - Token bucket per verified client IP (after TLS / inbound PROXY rewrite, before expensive proxy work).
-- **Temporary IP ban:** after `ban_after_rate_limit_strikes` consecutive denials (default 20), or `ban_on_attack_strikes` (default **1**) attack-class denials (smuggling, header bomb, path traversal, Host/SNI mismatch), ban for `ban_duration_secs` (default 60) → **403** until expiry. Default **sliding**: hits while banned refresh TTL (`ban_extend_while_banned = true`). Set strikes to `0` to disable.
+- **Temporary IP ban:** after `ban_after_rate_limit_strikes` consecutive denials (default 20), or `ban_on_attack_strikes` (default **1**) attack-class denials (smuggling, header bomb, path traversal, Host/SNI mismatch with a name that is not configured), ban for `ban_duration_secs` (default 60) → **403** until expiry. Default **sliding**: hits while banned refresh TTL (`ban_extend_while_banned = true`). Set strikes to `0` to disable.
+- **Reused browser connections do not ban:** when SNI and Host differ but SeDat serves both names (SNI is a `[[routes.hosts]]` name, Host is a route or `[[passthrough]]` name), the request is refused with **421** and logged as `misdirected_known_host`, without a strike. Browsers reuse an HTTP/2 or HTTP/3 connection when the certificate covers both names (RFC 9113 §9.1.1) and retry after 421. The global rate limit still applies.
 - Audited as `ip_ban` / `ip_ban_extend` / `ip_unban`; admin `bans` / `unban <ip>` for manual clearing (`admin_unban`). Optional cross-instance **Ban-Share** via `flock`-serialized HMAC JSON file ([MULTI_INSTANCE.md](MULTI_INSTANCE.md)).
 
 ## Admin / metrics / health

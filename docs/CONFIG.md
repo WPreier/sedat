@@ -170,7 +170,7 @@ abgelehnt), danach **längster Pfad-Prefix** mit Pfadgrenzen-Prüfung.
 | `idle_timeout_secs` | `60` | Leerlauf-/Header-Lese-Timeout. |
 | `rate_limit_per_ip` / `rate_limit_burst` | `100` / `20` | Token-Bucket je verifizierter Client-IP (`429`). |
 | `ban_after_rate_limit_strikes` | `20` | Temporäre Sperre nach N Rate-Limit-Ablehnungen in Folge (`0` = aus). |
-| `ban_on_attack_strikes` | `1` | Sofort-Sperre nach N Angriffs-Denys (Smuggling, Header-Bomb, Traversal, SNI≠Host; `0` = aus). |
+| `ban_on_attack_strikes` | `1` | Sofort-Sperre nach N Angriffs-Denys (Smuggling, Header-Bomb, Traversal, SNI≠Host mit nicht konfiguriertem Namen; `0` = aus). |
 | `ban_duration_secs` | `60` | Sperrdauer in Sekunden (`> 0`, wenn Rate-Limit-Bans aktiv). |
 | `ban_extend_while_banned` | `true` | Sliding-TTL: weitere Zugriffe während der Sperre setzen TTL auf `now + ban_duration_secs`. |
 | `ban_extend_min_interval_secs` | `1` | Mindestabstand zwischen `ip_ban_extend`-Audit-Einträgen je IP. |

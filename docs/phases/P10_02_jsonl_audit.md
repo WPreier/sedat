@@ -13,7 +13,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# P10.2 – E5 JSONL-Audit-Log
+# P10.2 – E5 JSONL-Audit-Log
+
 
 *SeDat — Sovereign European Application Platform*
 
@@ -50,7 +51,7 @@ Common fields: `ts` (RFC3339), `v`, `event`, `request_id` (string or null), `pee
 
 `proxy_deny` reasons include: `rate_limit`, `smuggling`, `header_bomb`,
 `absolute_uri_host_mismatch`, `path_traversal`, `missing_host`,
-`sni_host_mismatch`, `unknown_host_or_path`, `upstream_error`.
+`sni_host_mismatch`, `misdirected_known_host` (0.3.5), `unknown_host_or_path`, `upstream_error`.
 
 ## Safety
 

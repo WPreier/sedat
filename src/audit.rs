@@ -48,6 +48,7 @@ pub const PROXY_DENY_REASONS: &[&str] = &[
     "path_traversal",
     "missing_host",
     "sni_host_mismatch",
+    "misdirected_known_host",
     "unknown_host_or_path",
     "client_net_deny",
     "body_too_large",
@@ -58,7 +59,7 @@ pub const PROXY_DENY_REASONS: &[&str] = &[
     "other",
 ];
 
-const PROXY_DENY_REASON_COUNT: usize = 17;
+const PROXY_DENY_REASON_COUNT: usize = 18;
 
 const _: () = assert!(PROXY_DENY_REASONS.len() == PROXY_DENY_REASON_COUNT);
 
@@ -475,6 +476,7 @@ impl AuditSink {
     }
 
     /// Audit: a splice ended, or a match was rejected before splice.
+    #[allow(clippy::too_many_arguments)]
     pub fn emit_passthrough_close(
         &self,
         peer: &str,

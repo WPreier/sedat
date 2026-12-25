@@ -15,7 +15,7 @@ limitations under the License.
 -->
 # SeDat — Stand und offene Punkte
 
-Version **0.3.4**. See [TLS migration](../CHANGELOG.md#034) before upgrading. Pfadrouten können den Prefix behalten (`strip_prefix = false`) und den ausgehenden PROXY-Header je Route überschreiben (`proxy_protocol_outbound`). Alle Kernphasen (**P0–P18**), Proxy-Erweiterungen,
+Version **0.3.5** (keine IP-Sperre mehr, wenn ein Browser eine Verbindung für eine andere eigene Seite wiederverwendet, siehe [CHANGELOG](../CHANGELOG.md)). See [TLS migration](../CHANGELOG.md#034) before upgrading. Pfadrouten können den Prefix behalten (`strip_prefix = false`) und den ausgehenden PROXY-Header je Route überschreiben (`proxy_protocol_outbound`). Alle Kernphasen (**P0–P18**), Proxy-Erweiterungen,
 OS-Hardening-Korrekturen und die vollständige Betriebs-/Fehlerdokumentation
 sind umgesetzt. Diese Seite dokumentiert die aktuelle Lücke zwischen Code und
 formaler Freigabe. Historische Roadmaps bleiben als Verlauf; widerspricht eine
