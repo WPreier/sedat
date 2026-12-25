@@ -58,7 +58,7 @@ Detailed companion to the abridged table in [SECURITY.md](SECURITY.md). Fail-clo
 | T3 | Header bomb | `max_header_bytes` / `max_headers` → 431 | `tests/attack_hygiene.rs`, `examples/hardening/header_flood.py` |
 | T4 | Request smuggling (CL+TE) | Explicit reject; hyper parse hygiene; TE stripped on forward | `tests/attack_hygiene.rs` |
 | T5 | Absolute-URI / Host mismatch | 400 Bad Request | `tests/attack_hygiene.rs` |
-| T6 | Domain fronting (SNI≠Host) | 421 on TLS path | TLS handler in `src/tls` |
+| T6 | Domain fronting (SNI≠Host) | 421 on TLS path; attack strike unless both names are configured | `tests/sni_mismatch_ban.rs`, `src/proxy` |
 | T7 | Config downgrade / unknown schema | `schema_version` exact match; `migrate_toml` fail-closed | `src/config/migrate.rs` |
 | T8 | Bad reload | Previous active config retained | `src/config` unit tests |
 | T9 | Public metrics/admin HTTP | No built-in `/metrics`/`/health` control plane; loopback-only sidecar | `tests/attack_hygiene.rs`, admin metrics |

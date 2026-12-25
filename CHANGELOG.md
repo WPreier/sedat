@@ -20,6 +20,27 @@ All notable changes to SeDat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] – 2026-12-25
+
+### Fixed
+
+- **No IP ban for reused browser connections.** Browsers reuse an open HTTP/2
+  or HTTP/3 connection for a second site when the certificate covers both
+  names. SeDat answered with **421**, but also counted an attack strike. With
+  the default `ban_on_attack_strikes = 1` the address was banned for 60 seconds,
+  and the browser's retry on a new connection got **403**. The request is still
+  refused with 421, but it no longer counts towards a ban when the SNI is a
+  configured `[[routes.hosts]]` name and the Host is a configured route or
+  `[[passthrough]]` name. Every other SNI/Host mismatch still bans as before.
+
+### Added
+
+- Deny reason **`misdirected_known_host`** in the JSONL audit log and in
+  `sedat_proxy_deny_total` for these requests. `sni_host_mismatch` now only
+  covers mismatches with a name that is not configured.
+
+The configuration schema is unchanged. No configuration change is needed.
+
 ## [0.3.4]
 
 - Generate a new bootstrap key per empty state directory. The old private key
